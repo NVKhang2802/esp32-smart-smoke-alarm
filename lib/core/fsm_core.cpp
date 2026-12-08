@@ -43,19 +43,19 @@ FsmOutput fsmStep(FsmContext& c, const FsmInput& in, const Thresholds& th) {
     if (in.mq2Fault) {
         c.cooldownActive = false;
         c.state = STATE_FAULT;
-        return out(c, true, BUZZ_FAULT_BEEP);
+        return out(c, true, c.crossZoneEvac ? BUZZ_ALARM : BUZZ_FAULT_BEEP);
     }
 
     // 4. Cooldown 30s sau khi hạ khói
     if (c.cooldownActive) {
         if (in.nowMs - c.cooldownStartMs < COOLDOWN_MS) {
             c.state = STATE_COOLDOWN;
-            return out(c, true, BUZZ_OFF);
+            return out(c, true, c.crossZoneEvac ? BUZZ_ALARM : BUZZ_OFF);
         }
         c.cooldownActive = false;
     }
 
     // 5. WARNING / SAFE
     c.state = (in.ppm > th.safe || in.dhtFault) ? STATE_WARNING : STATE_SAFE;
-    return out(c, false, BUZZ_OFF);
+    return out(c, false, c.crossZoneEvac ? BUZZ_ALARM : BUZZ_OFF);
 }

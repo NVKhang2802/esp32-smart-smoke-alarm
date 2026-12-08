@@ -36,6 +36,7 @@ struct FsmContext {
     uint32_t muteUntilMs = 0;
     bool manualMode = false; // manualMode=false nghĩa là AUTO
     bool manualFan = false;
+    bool crossZoneEvac = false;
 };
 
 struct FsmInput {
@@ -69,6 +70,7 @@ inline BuzzerCmd buzzerPattern(BuzzerMode m, uint32_t nowMs) {
 // Lệnh có interlock (dùng chung cho MQTT và nút bấm)
 inline CmdResult cmdRemoteMute(FsmContext& c, uint32_t now) {
     if (c.alarmLatched) return CMD_REJECTED_SAFETY_LOCK;
+    c.crossZoneEvac = false;
     c.muted = true;
     c.muteUntilMs = now + REMOTE_MUTE_MS;
     return CMD_OK;
@@ -76,6 +78,13 @@ inline CmdResult cmdRemoteMute(FsmContext& c, uint32_t now) {
 
 inline void cmdRemoteUnmute(FsmContext& c) {
     c.muted = false;
+}
+
+inline void cmdCrossZoneEvac(FsmContext& c, bool active) {
+    c.crossZoneEvac = active;
+    if (active) {
+        c.muted = false;
+    }
 }
 
 inline CmdResult cmdRemoteFanOff(FsmContext& c) {
@@ -101,7 +110,8 @@ inline CmdResult cmdBuzzerTest(const FsmContext& c) {
 
 // true = đã xác nhận tại chỗ (tắt còi 60s); false = đã đảo trạng thái quạt
 inline bool cmdLocalButton(FsmContext& c, uint32_t now) {
-    if (c.alarmLatched || c.state == STATE_FAULT) {
+    if (c.alarmLatched || c.state == STATE_FAULT || c.crossZoneEvac) {
+        c.crossZoneEvac = false;
         c.muted = true;
         c.muteUntilMs = now + LOCAL_ACK_MS;
         return true;

@@ -136,7 +136,9 @@ static void publishAck(CmdType cmd, AckResult res, const char* detail = "") {
     getFsmStateString(g_fsm.state)
   );
 
-  g_mqttClient.publish(TOPIC_STATUS, payload);
+  if (IS_PRIMARY_NODE) {
+    g_mqttClient.publish(TOPIC_STATUS, payload);
+  }
   g_mqttClient.publish(TOPIC_V2_STATUS, payload);
   Serial.printf("  [MQTT STATUS] -> ACK %s: %s (%s)\r\n", cmdName(cmd), ackResultStr(res), detail);
 }
@@ -182,7 +184,9 @@ static void publishTelemetry() {
   );
 
   if (g_mqttClient.connected()) {
-    g_mqttClient.publish(TOPIC_TELEMETRY, payload);
+    if (IS_PRIMARY_NODE) {
+      g_mqttClient.publish(TOPIC_TELEMETRY, payload);
+    }
     g_mqttClient.publish(TOPIC_V2_TELEMETRY, payload);
   } else {
     pushOfflineRecord(g_mq2h.fault ? 0.0f : g_ppm, g_temp, g_hum, g_out.fanOn, (g_out.buzzer != BUZZ_OFF), getFsmStateString(g_fsm.state), "TELEMETRY", !g_mq2h.fault, !g_dhth.fault);
@@ -204,7 +208,9 @@ static void publishAlarmEvent(bool isCritical) {
   }
 
   if (g_mqttClient.connected()) {
-    g_mqttClient.publish(TOPIC_EVENT_ALARM, payload);
+    if (IS_PRIMARY_NODE) {
+      g_mqttClient.publish(TOPIC_EVENT_ALARM, payload);
+    }
     g_mqttClient.publish(TOPIC_V2_ALARM, payload);
   } else {
     pushOfflineRecord(g_ppm, g_temp, g_hum, g_out.fanOn, (g_out.buzzer != BUZZ_OFF), getFsmStateString(g_fsm.state), "ALARM_EVENT", !g_mq2h.fault, !g_dhth.fault);
@@ -245,7 +251,9 @@ static void publishKeepAlive() {
     getFsmStateString(g_fsm.state)
   );
 
-  g_mqttClient.publish(TOPIC_KEEP_ALIVE_V1, payload);
+  if (IS_PRIMARY_NODE) {
+    g_mqttClient.publish(TOPIC_KEEP_ALIVE_V1, payload);
+  }
   g_mqttClient.publish(TOPIC_V2_KEEP_ALIVE, payload);
 }
 
@@ -305,6 +313,20 @@ static void onBuzzer(const char* message) {
   }
 
   const char* action = doc["action"] | doc["cmd"] | "";
+  const char* cmdId  = doc["cmd_id"] | "";
+  if (is(cmdId, "CMD-ZONE-EVACUATION") || is(action, "EVAC")) {
+    cmdCrossZoneEvac(g_fsm, true);
+    publishAck(CMD_BUZZER, ACK_ACCEPTED, "EVAC_ACTIVE");
+    recompute();
+    return;
+  }
+  if (is(action, "EVAC_CLEAR")) {
+    cmdCrossZoneEvac(g_fsm, false);
+    publishAck(CMD_BUZZER, ACK_ACCEPTED, "EVAC_CLEARED");
+    recompute();
+    return;
+  }
+
   ActionAck ack = applyBuzzerAction(g_fsm, action, millis());
   if (ack == ACTION_ACCEPTED) {
     if (is(action, "TEST") || is(action, "ON")) {
@@ -404,7 +426,23 @@ static void mqttCallback(char* topic, byte* payload, unsigned int length) {
 
   if (strstr(topic, "/auth/response") != nullptr) {
     onAuthResponse(topic, message);
-  } else if (strcmp(topic, TOPIC_CMD_FAN) == 0 || strstr(topic, "/cmd/fan") != nullptr) {
+    Serial.println(F("================================================================\r\n"));
+    return;
+  }
+
+  const bool isV2Topic = (strncmp(topic, "Nhom09/smoke/v2/", 16) == 0);
+  if (isV2Topic && strstr(topic, DEVICE_ID) == nullptr) {
+    Serial.println(F("  [FILTER] Ignored V2 command for another device."));
+    Serial.println(F("================================================================\r\n"));
+    return;
+  }
+  if (!isV2Topic && !IS_PRIMARY_NODE) {
+    Serial.println(F("  [FILTER] Secondary node ignores V1 command."));
+    Serial.println(F("================================================================\r\n"));
+    return;
+  }
+
+  if (strcmp(topic, TOPIC_CMD_FAN) == 0 || strstr(topic, "/cmd/fan") != nullptr) {
     onFan(message);
   } else if (strcmp(topic, TOPIC_CMD_BUZZER) == 0 || strstr(topic, "/cmd/buzzer") != nullptr) {
     onBuzzer(message);
@@ -447,16 +485,20 @@ static bool mqttConnect() {
 
   g_mqttClient.setSocketTimeout(2);
 
-  const char* lwtMsg = "{\"device_id\":\"ESP32_SMOKE_N09_A01\",\"status\":\"offline\",\"eventType\":\"LWT\"}";
+  char lwtMsg[128];
+  snprintf(lwtMsg, sizeof(lwtMsg), "{\"device_id\":\"%s\",\"status\":\"offline\",\"eventType\":\"LWT\"}", DEVICE_ID);
   if (g_mqttClient.connect(g_clientId, TOPIC_LWT, 1, true, lwtMsg)) {
     Serial.println(F("[MQTT] >>> CONNECTED SUCCESSFULLY! <<<"));
 
-    const char* onlineMsg = "{\"device_id\":\"ESP32_SMOKE_N09_A01\",\"status\":\"online\"}";
+    char onlineMsg[96];
+    snprintf(onlineMsg, sizeof(onlineMsg), "{\"device_id\":\"%s\",\"status\":\"online\"}", DEVICE_ID);
     g_mqttClient.publish(TOPIC_LWT, onlineMsg, true);
 
-    g_mqttClient.subscribe("Nhom09/smoke/cmd/#", 1);
+    if (IS_PRIMARY_NODE) {
+      g_mqttClient.subscribe("Nhom09/smoke/cmd/#", 1);
+    }
     g_mqttClient.subscribe(TOPIC_V2_AUTH_RESP, 1);
-    g_mqttClient.subscribe("Nhom09/smoke/v2/+/+/+/+/cmd/#", 1);
+    g_mqttClient.subscribe(TOPIC_V2_CMD_FILTER, 1);
 
     publishAck(CMD_SYSTEM, ACK_ACCEPTED, "ONLINE_READY");
     publishAuthRequest();
@@ -527,7 +569,7 @@ void setup() {
   snprintf(g_clientId, sizeof(g_clientId), "%s%04X", MQTT_CLIENT_PREFIX, (uint16_t)random(0xffff));
   strncpy(g_macAddress, WiFi.macAddress().c_str(), sizeof(g_macAddress) - 1);
   g_macAddress[sizeof(g_macAddress) - 1] = '\0';
-  Serial.printf("[SETUP] Client ID: %s | MAC: %s\r\n", g_clientId, g_macAddress);
+  Serial.printf("[SETUP] Device: %s | Room: %s | Client ID: %s | MAC: %s\r\n", DEVICE_ID, ROOM_ID, g_clientId, g_macAddress);
 
   WiFi.mode(WIFI_STA);
   WiFi.begin(WIFI_SSID, WIFI_PASS);

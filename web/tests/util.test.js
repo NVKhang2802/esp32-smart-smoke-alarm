@@ -55,10 +55,13 @@ const mockElements = {
   auditTableBody: new MockElement('tbody'),
   logFilterLevel: new MockElement('select'),
   toastContainer: new MockElement('div'),
+  tgMessagesList: new MockElement('div'),
   clockDisplay: new MockElement('span'),
   valSmokePpm: new MockElement('span'),
   valTemp: new MockElement('span'),
   valHum: new MockElement('span'),
+  valDeviceId: new MockElement('strong'),
+  valDeviceLocation: new MockElement('strong'),
   kpiSmoke: new MockElement('div'),
   tagSmoke: new MockElement('span'),
   fsmChip: new MockElement('div'),
@@ -68,7 +71,23 @@ const mockElements = {
   bannerDesc: new MockElement('p'),
   btnFanOff: new MockElement('button'),
   btnBuzzerMute: new MockElement('button'),
-  btnBannerMute: new MockElement('button')
+  btnBannerMute: new MockElement('button'),
+  zoneP302: new MockElement('div'),
+  zoneP303: new MockElement('div'),
+  zoneP304: new MockElement('div'),
+  mapNodeA01: new MockElement('div'),
+  mapNodeA02: new MockElement('div'),
+  mapNodeA03: new MockElement('div'),
+  mapNodeBadge: new MockElement('span'),
+  mapNodeBadgeA02: new MockElement('span'),
+  mapNodeBadgeA03: new MockElement('span'),
+  zoneP302Metrics: new MockElement('span'),
+  zoneP303Metrics: new MockElement('span'),
+  zoneP304Metrics: new MockElement('span'),
+  zoneCorridor: new MockElement('div'),
+  mapSirenMarker: new MockElement('div'),
+  corridorSirenStatus: new MockElement('span'),
+  zoneOverallStatus: new MockElement('span')
 };
 
 global.document = {
@@ -80,14 +99,30 @@ global.document = {
 
 // Require real app.js directly!
 const app = require('../app');
-const { escapeHtml, renderAuditTable, showToast, handleMqttMessage, updateUiFromState, STATE, DOM } = app;
+const { escapeHtml, renderAuditTable, showToast, handleMqttMessage, updateUiFromState, selectRoom, STATE, DOM } = app;
 
 describe('Web SCADA Direct app.js Unit Tests', () => {
 
   beforeEach(() => {
     mockElements.auditTableBody.children = [];
     mockElements.toastContainer.children = [];
+    mockElements.tgMessagesList.children = [];
     STATE.logs = [];
+    STATE.crossZoneEvacuation = {
+      active: false,
+      sourceDeviceId: null,
+      sourceRoom: null,
+      targets: [],
+      triggeredAt: 0
+    };
+    Object.values(STATE.rooms).forEach((room) => {
+      room.fsmState = 'SAFE';
+      room.fanState = false;
+      room.buzzerActive = false;
+      room.evacuating = false;
+      room.health = { mq2: 'OK', dht: 'OK', watchdog: 'OK', actuator: 'OK' };
+    });
+    selectRoom('ESP32_SMOKE_N09_A01');
   });
 
   // T-W1: Direct escapeHtml verification from app.js
@@ -189,6 +224,115 @@ describe('Web SCADA Direct app.js Unit Tests', () => {
     updateUiFromState();
     assert.equal(DOM.btnFanOff.disabled, false, 'Fan OFF button must be re-enabled during SAFE');
     assert.equal(DOM.btnBuzzerMute.disabled, false, 'Buzzer MUTE button must be re-enabled during SAFE');
+  });
+
+  // T-W6: Multi-room V2 telemetry isolation across P302 (A01), P303 (A02), P304 (A03)
+  test('T-W6: V2 telemetry updates A02/A03 rooms independently without overwriting A01', () => {
+    selectRoom('ESP32_SMOKE_N09_A01');
+    handleMqttMessage('Nhom09/smoke/telemetry', JSON.stringify({
+      device_id: 'ESP32_SMOKE_N09_A01',
+      mq2_ppm: 130.0,
+      temp: 27.5,
+      hum: 60.0,
+      fsm_state: 'SAFE',
+      mq2_valid: true,
+      dht_valid: true
+    }));
+
+    handleMqttMessage('Nhom09/smoke/v2/HUIT_A/F03/P303/ESP32_SMOKE_N09_A02/telemetry', JSON.stringify({
+      device_id: 'ESP32_SMOKE_N09_A02',
+      mq2_ppm: 340.0,
+      temp: 33.0,
+      hum: 55.0,
+      fsm_state: 'WARNING',
+      mq2_valid: true,
+      dht_valid: true
+    }));
+
+    handleMqttMessage('Nhom09/smoke/v2/HUIT_A/F03/P304/ESP32_SMOKE_N09_A03/telemetry', JSON.stringify({
+      device_id: 'ESP32_SMOKE_N09_A03',
+      mq2_ppm: 510.0,
+      temp: 46.0,
+      hum: 50.0,
+      fsm_state: 'ALARM',
+      fan: 'ON',
+      buzzer: 'ON',
+      mq2_valid: true,
+      dht_valid: true
+    }));
+
+    assert.equal(STATE.rooms['ESP32_SMOKE_N09_A01'].fsmState, 'SAFE');
+    assert.equal(STATE.rooms['ESP32_SMOKE_N09_A02'].fsmState, 'WARNING');
+    assert.equal(STATE.rooms['ESP32_SMOKE_N09_A03'].fsmState, 'ALARM');
+    assert.equal(STATE.fsmState, 'SAFE', 'Selected room A01 top-level state must remain SAFE');
+    assert.equal(mockElements.mapNodeBadge.textContent, 'SAFE');
+    assert.equal(mockElements.mapNodeBadgeA02.textContent, 'WARN');
+    assert.equal(mockElements.mapNodeBadgeA03.textContent, 'ALARM');
+
+    // Selecting A03 updates top-level KPIs to reflect A03
+    selectRoom('ESP32_SMOKE_N09_A03');
+    assert.equal(STATE.fsmState, 'ALARM');
+    assert.equal(STATE.ppm, 510.0);
+    assert.equal(mockElements.valDeviceId.textContent, 'ESP32_SMOKE_N09_A03');
+  });
+
+  // T-W7: Rule 5 cross-zone evacuation command from Node-RED updates corridor & target rooms
+  test('T-W7: Rule 5 CMD-ZONE-EVACUATION activates cross-zone evacuation UI state and clears on SAFE reset', () => {
+    selectRoom('ESP32_SMOKE_N09_A01');
+    handleMqttMessage('Nhom09/smoke/v2/HUIT_A/F03/P302/ESP32_SMOKE_N09_A01/telemetry', JSON.stringify({
+      device_id: 'ESP32_SMOKE_N09_A01',
+      mq2_ppm: 655.0,
+      temp: 52.0,
+      fsm_state: 'ALARM',
+      fan: 'ON',
+      buzzer: 'ON'
+    }));
+
+    handleMqttMessage('Nhom09/smoke/v2/HUIT_A/F03/P303/ESP32_SMOKE_N09_A02/cmd/buzzer', JSON.stringify({
+      cmd_id: 'CMD-ZONE-EVACUATION',
+      action: 'UNMUTE',
+      priority: 'CRITICAL'
+    }));
+    handleMqttMessage('Nhom09/smoke/v2/HUIT_A/F03/P304/ESP32_SMOKE_N09_A03/cmd/buzzer', JSON.stringify({
+      cmd_id: 'CMD-ZONE-EVACUATION',
+      action: 'UNMUTE',
+      priority: 'CRITICAL'
+    }));
+
+    assert.equal(STATE.crossZoneEvacuation.active, true);
+    assert.equal(STATE.rooms['ESP32_SMOKE_N09_A02'].evacuating, true);
+    assert.equal(STATE.rooms['ESP32_SMOKE_N09_A03'].evacuating, true);
+    assert.equal(mockElements.mapNodeBadgeA02.textContent, 'EVAC');
+    assert.equal(mockElements.mapNodeBadgeA03.textContent, 'EVAC');
+    assert.ok(mockElements.corridorSirenStatus.textContent.includes('RULE 5'), 'Corridor siren status must show Rule 5 evacuation');
+
+    // Resetting all rooms below threshold clears cross-zone evacuation
+    ['ESP32_SMOKE_N09_A01', 'ESP32_SMOKE_N09_A02', 'ESP32_SMOKE_N09_A03'].forEach((id, idx) => {
+      const rm = ['P302', 'P303', 'P304'][idx];
+      handleMqttMessage(`Nhom09/smoke/v2/HUIT_A/F03/${rm}/${id}/telemetry`, JSON.stringify({
+        device_id: id,
+        mq2_ppm: 120.0,
+        temp: 27.0,
+        fsm_state: 'SAFE'
+      }));
+    });
+    assert.equal(STATE.crossZoneEvacuation.active, false);
+    assert.equal(STATE.rooms['ESP32_SMOKE_N09_A02'].evacuating, false);
+  });
+
+  // T-W8: XSS safety for V2 Rule 5 Telegram & Audit logs
+  test('T-W8: V2 Rule 5 payload with HTML injection is sanitized in Telegram and Audit Trail', () => {
+    mockElements.tgMessagesList.children = [];
+    handleMqttMessage('Nhom09/smoke/v2/HUIT_A/F03/P303/ESP32_SMOKE_N09_A02/cmd/buzzer', JSON.stringify({
+      cmd_id: '<img src=x onerror=alert(1)>',
+      action: 'UNMUTE',
+      priority: 'CRITICAL'
+    }));
+
+    assert.equal(mockElements.tgMessagesList.children.length, 1);
+    const bubbleHtml = mockElements.tgMessagesList.children[0].innerHTML || '';
+    assert.equal(bubbleHtml.includes('<img'), false, 'Telegram alert must escape cmd_id HTML tags');
+    assert.ok(bubbleHtml.includes('&lt;img'), 'cmd_id must be HTML-escaped');
   });
 
 });

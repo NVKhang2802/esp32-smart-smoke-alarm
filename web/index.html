@@ -213,7 +213,7 @@
             </div>
             <div class="stat-item">
               <span class="stat-lbl">Vị trí:</span>
-              <strong class="stat-val">Tầng 3 - P302 (Lab IoT)</strong>
+              <strong class="stat-val" id="valDeviceLocation">Tầng 3 - P302 (Lab IoT)</strong>
             </div>
             <div class="stat-item">
               <span class="stat-lbl">Tín hiệu WiFi:</span>
@@ -274,27 +274,19 @@
                 </svg>
                 <h3>Sơ đồ Phân vùng Cảm biến Tầng 3 (HUIT Tòa A)</h3>
               </div>
-              <p>Mặt bằng kiến trúc giám sát liên vùng (Cross-Zone Monitoring)</p>
+              <p>Mặt bằng kiến trúc giám sát liên vùng (Nhấp vào phòng để xem KPI, biểu đồ &amp; điều khiển)</p>
             </div>
             <span class="badge-status-zone" id="zoneOverallStatus"><span class="dot"></span> Toàn sàn Bình thường</span>
           </div>
 
           <div class="floorplan-map-wrap">
-            <!-- ZONE P301 -->
-            <div class="floor-zone zone-p301">
-              <div class="zone-label">Phòng P301<br><small>Văn phòng Khoa</small></div>
-              <div class="sensor-node node-normal" title="Trạm Node A00: An toàn">
-                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-                  <path d="M4.93 19.07A10 10 0 0 1 19.07 4.93M7.76 16.24A6 6 0 0 1 16.24 7.76M12 12h.01"/>
-                </svg>
-                <span class="node-name">Node A00</span>
+            <!-- ZONE P302 (PRIMARY: ESP32_SMOKE_N09_A01) -->
+            <div class="floor-zone zone-p302 active-focus selected-room" id="zoneP302" data-device-id="ESP32_SMOKE_N09_A01" role="button" tabindex="0" title="Nhấp để chọn giám sát Phòng P302 (A01)">
+              <div class="zone-header-row">
+                <div class="zone-label">Phòng P302<br><strong>PHÒNG LAB IOT (TRẠM CHÍNH)</strong></div>
+                <span class="zone-metrics" id="zoneP302Metrics">145.2 PPM • 28.4°C</span>
               </div>
-            </div>
-
-            <!-- ZONE P302 (ACTIVE TARGET) -->
-            <div class="floor-zone zone-p302 active-focus" id="zoneP302">
-              <div class="zone-label">Phòng P302<br><strong>PHÒNG LAB IOT (TRẠM CHÍNH)</strong></div>
-              <div class="sensor-node node-live" id="mapNodeA01" title="Trạm chính N09_A01: Đang giám sát">
+              <div class="sensor-node node-live" id="mapNodeA01" title="Trạm chính ESP32_SMOKE_N09_A01">
                 <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
                   <path d="M12 2c-4 4-6 7.5-6 11a6 6 0 0 0 12 0c0-3.5-2-7-6-11z"/>
                 </svg>
@@ -315,26 +307,69 @@
               </div>
             </div>
 
-            <!-- ZONE P303 -->
-            <div class="floor-zone zone-p303" id="zoneP303">
-              <div class="zone-label">Phòng P303<br><small>Kho Thiết bị</small></div>
-              <div class="sensor-node node-normal" id="mapNodeA02" title="Trạm phụ A02">
+            <!-- ZONE P303 (ESP32_SMOKE_N09_A02) -->
+            <div class="floor-zone zone-p303" id="zoneP303" data-device-id="ESP32_SMOKE_N09_A02" role="button" tabindex="0" title="Nhấp để chọn giám sát Phòng P303 (A02)">
+              <div class="zone-header-row">
+                <div class="zone-label">Phòng P303<br><small>Kho Hóa Chất</small></div>
+                <span class="zone-metrics" id="zoneP303Metrics">120.0 PPM • 27.5°C</span>
+              </div>
+              <div class="sensor-node node-normal" id="mapNodeA02" title="Trạm phụ ESP32_SMOKE_N09_A02">
                 <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
                   <path d="M4.93 19.07A10 10 0 0 1 19.07 4.93M7.76 16.24A6 6 0 0 1 16.24 7.76M12 12h.01"/>
                 </svg>
-                <span class="node-name">Node A02</span>
+                <span class="node-name">ESP32_A02</span>
+                <span class="node-badge" id="mapNodeBadgeA02">SAFE</span>
+              </div>
+              <div class="actuator-marker fan-marker" id="mapFanMarkerA02" title="Quạt hút thông gió P303">
+                <span class="fan-icon-spin" id="mapFanIconA02">
+                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                    <circle cx="12" cy="12" r="3"/>
+                    <path d="M12 9V2a3 3 0 0 1 3 3v4"/>
+                    <path d="M15 12h7a3 3 0 0 1-3 3h-4"/>
+                    <path d="M12 15v7a3 3 0 0 1-3-3v-4"/>
+                    <path d="M9 12H2a3 3 0 0 1 3-3h4"/>
+                  </svg>
+                </span>
+                Quạt P303
+              </div>
+            </div>
+
+            <!-- ZONE P304 (ESP32_SMOKE_N09_A03) -->
+            <div class="floor-zone zone-p304" id="zoneP304" data-device-id="ESP32_SMOKE_N09_A03" role="button" tabindex="0" title="Nhấp để chọn giám sát Phòng P304 (A03)">
+              <div class="zone-header-row">
+                <div class="zone-label">Phòng P304<br><small>Khu Vực Bếp</small></div>
+                <span class="zone-metrics" id="zoneP304Metrics">125.0 PPM • 28.0°C</span>
+              </div>
+              <div class="sensor-node node-normal" id="mapNodeA03" title="Trạm phụ ESP32_SMOKE_N09_A03">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                  <path d="M4.93 19.07A10 10 0 0 1 19.07 4.93M7.76 16.24A6 6 0 0 1 16.24 7.76M12 12h.01"/>
+                </svg>
+                <span class="node-name">ESP32_A03</span>
+                <span class="node-badge" id="mapNodeBadgeA03">SAFE</span>
+              </div>
+              <div class="actuator-marker fan-marker" id="mapFanMarkerA03" title="Quạt hút thông gió P304">
+                <span class="fan-icon-spin" id="mapFanIconA03">
+                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                    <circle cx="12" cy="12" r="3"/>
+                    <path d="M12 9V2a3 3 0 0 1 3 3v4"/>
+                    <path d="M15 12h7a3 3 0 0 1-3 3h-4"/>
+                    <path d="M12 15v7a3 3 0 0 1-3-3v-4"/>
+                    <path d="M9 12H2a3 3 0 0 1 3-3h4"/>
+                  </svg>
+                </span>
+                Quạt P304
               </div>
             </div>
 
             <!-- CORRIDOR ESCAPE ROUTE -->
-            <div class="floor-zone zone-corridor">
-              <div class="zone-label">HÀNH LANG TẦNG 3 - LỐI THOÁT HIỂM</div>
+            <div class="floor-zone zone-corridor" id="zoneCorridor">
+              <div class="zone-label">HÀNH LANG TẦNG 3 (ZONE F03) - LỐI THOÁT HIỂM</div>
               <div class="actuator-marker siren-marker" id="mapSirenMarker">
                 <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
                   <path d="M18 8A6 6 0 0 0 6 8c0 7-3 9-3 9h18s-3-2-3-9"/>
                   <path d="M13.73 21a2 2 0 0 1-3.46 0"/>
                 </svg>
-                Còi Liên vùng Zone F03
+                <span id="corridorSirenStatus">Còi Liên vùng Zone F03: Sẵn sàng</span>
               </div>
             </div>
           </div>
@@ -732,6 +767,19 @@
 
       <div class="modal-body">
         <div class="sim-row">
+          <label for="simTargetRoom">Phòng / Trạm Kiểm thử (Đồng bộ tới EMQX &amp; Node-RED):</label>
+          <select id="simTargetRoom" class="sim-select">
+            <option value="ESP32_SMOKE_N09_A01">Phòng P302 - Phòng Lab IoT (ESP32_SMOKE_N09_A01)</option>
+            <option value="ESP32_SMOKE_N09_A02">Phòng P303 - Kho Hóa Chất (ESP32_SMOKE_N09_A02)</option>
+            <option value="ESP32_SMOKE_N09_A03">Phòng P304 - Khu Vực Bếp (ESP32_SMOKE_N09_A03)</option>
+          </select>
+          <div class="toggle-wrap">
+            <button class="btn btn-sm btn-outline-primary" id="btnSyncAuth3Rooms" title="Gửi Auth V2 để đăng ký cả 3 phòng vào Fleet của Node-RED">Auth 3 Phòng (Node-RED)</button>
+            <button class="btn btn-sm btn-outline-success" id="btnSimResetAll" title="Đưa cả 3 phòng về 120 PPM SAFE để sẵn sàng lượt test mới">Reset 3 Phòng SAFE</button>
+          </div>
+        </div>
+
+        <div class="sim-row">
           <label>Nồng độ Khói MQ-2 (PPM): <strong id="simLblSmoke">145 PPM</strong></label>
           <div class="slider-wrap">
             <input type="range" id="simSliderSmoke" min="50" max="950" value="145" step="5">
@@ -739,7 +787,8 @@
           <div class="preset-buttons">
             <button class="btn btn-xs btn-outline-success" onclick="setSimPreset(120, 27)">An toàn (120 PPM)</button>
             <button class="btn btn-xs btn-outline-warning" onclick="setSimPreset(320, 32)">Cảnh giác (320 PPM)</button>
-            <button class="btn btn-xs btn-outline-danger" onclick="setSimPreset(550, 48)">Báo động Khẩn (550 PPM)</button>
+            <button class="btn btn-xs btn-outline-danger" onclick="setSimPreset(550, 48)">Báo động (550 PPM)</button>
+            <button class="btn btn-xs btn-solid-danger" onclick="setSimPreset(650, 52)">Rule 5 Sơ tán (650 PPM)</button>
             <button class="btn btn-xs btn-outline-primary" onclick="setSimPreset(270, 29)">Hạ khói Cooldown (270 PPM)</button>
           </div>
         </div>
@@ -749,21 +798,24 @@
           <div class="slider-wrap">
             <input type="range" id="simSliderTemp" min="15" max="75" value="28.4" step="0.5">
           </div>
+          <div class="toggle-wrap">
+            <button class="btn btn-sm btn-solid-primary" id="btnPublishSimTelemetry">Phát Telemetry lên MQTT ngay</button>
+          </div>
         </div>
 
         <div class="sim-row">
           <label>Mô phỏng Mất kết nối Trạm (Watchdog Timeout / LWT):</label>
           <div class="toggle-wrap">
-            <button class="btn btn-sm btn-outline-danger" id="btnSimDisconnect">Mô phỏng Đứt mạng ESP32</button>
-            <button class="btn btn-sm btn-outline-success" id="btnSimReconnect">Khôi phục Kết nối</button>
+            <button class="btn btn-sm btn-outline-danger" id="btnSimDisconnect">Gửi LWT Đứt mạng Trạm đang chọn</button>
+            <button class="btn btn-sm btn-outline-success" id="btnSimReconnect">Gửi LWT Khôi phục Kết nối</button>
           </div>
         </div>
 
         <div class="sim-row">
           <label>Nguồn Dữ liệu Hoạt động:</label>
           <div class="source-select-wrap">
-            <label><input type="radio" name="dataSource" value="sim" checked> Trình Giả lập Trực tiếp (Local Fast Sim)</label>
-            <label><input type="radio" name="dataSource" value="mqtt"> MQTT WebSocket Thật (broker.emqx.io:8084)</label>
+            <label><input type="radio" name="dataSource" value="mqtt" checked> MQTT WebSocket Thật (Đồng bộ đa nền tảng)</label>
+            <label><input type="radio" name="dataSource" value="sim"> Local Preview (Chỉ giao diện khi offline)</label>
           </div>
         </div>
       </div>

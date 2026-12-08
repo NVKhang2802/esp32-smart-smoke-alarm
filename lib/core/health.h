@@ -16,7 +16,7 @@ enum HealthEvent : uint8_t {
 };
 
 inline HealthEvent mq2Update(Mq2Health& h, int rawAdc, bool simFault, uint8_t enterN = 2, uint8_t exitN = 3) {
-    const bool broken = simFault || rawAdc < 30; // KHONG co dieu kien > 4080
+    const bool broken = simFault || rawAdc < 30; 
     if (broken) {
         h.good = 0;
         if (!h.fault && ++h.bad >= (simFault ? 1 : enterN)) {

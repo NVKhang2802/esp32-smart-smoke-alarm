@@ -4,16 +4,16 @@
 # QUY TẮC QUẢN LÝ MÃ NGUỒN GITHUB:
 # - ĐƯỢC PUSH LÊN GITHUB:
 #   + Firmware ESP32: src/, lib/core/, test/test_core.cpp, platformio.ini, diagram.json, wokwi.toml, main.cpp
-#   + Web SCADA App: web/ (HTML, CSS, JS, libs)
+#   + Web SCADA App: web/ (HTML, CSS, JS, libs, tests/util.test.js)
 #   + Node-RED Engine: nodered/flows_smoke_detector.json, nodered/functions/*.js, nodered/tests/*.js
 #   + File kịch bản kiểm thử MQTTX: tests/mqttx_scenario_collection.json
-#   + Tài liệu gốc: README.md, PROJECT_CODEBASE.md, PLAN_RESOLVE_AGENT_CODE_AUDIT.md, .gitignore
+#   + Tài liệu gốc: README.md, .gitignore
 #
 # - BỊ CHẶN NGHIÊM NGẶT (KHÔNG PUSH LÊN GITHUB):
 #   + Toàn bộ tài liệu báo cáo & sơ đồ nội bộ (docs/)
 #   + Toàn bộ script Python tự động hóa & kiểm thử nội bộ (*.py, scripts/, scratch/, tools/)
-#   + Nhị phân build PlatformIO (.pio/, *.bin, *.elf, *.hex)
-#   + Thư mục runtime Node-RED cục bộ (.nodered_runtime/, flows_cred.json)
+#   + Nhị phân build PlatformIO (.pio/ gồm esp32dev, esp32dev_a02, esp32dev_a03, native; *.bin, *.elf, *.hex)
+#   + Thư mục runtime Node-RED & Wokwi cục bộ (.nodered_runtime/, .node-red/, .wokwi/, flows_cred.json)
 #   + Thông tin bảo mật & Khóa riêng tư (.env, secrets.h, *.key, *.pem)
 #   + File khóa tạm thời Microsoft Office khi mở tài liệu (~$*, *.tmp)
 #   + File tài liệu văn phòng (Word, PowerPoint, Excel, PDF)
@@ -39,6 +39,9 @@ compile_commands.json
 *.sconsign*
 *.dmp
 *.core
+.wokwi/
+wokwi.local.toml
+*.vcd
 
 # Chỉ theo dõi mã nguồn thư viện do nhóm tự viết trong lib/core/
 lib/*
@@ -70,8 +73,11 @@ service_account*.json
 # 3. NODE-RED RUNTIME & CẤU HÌNH CỤC BỘ
 # ------------------------------------------------------------------------------
 .nodered_runtime/
+.node-red/
 flows_cred.json
 flows_*_cred.json
+.flows*.json.backup
+*.backup
 .config.runtime.json
 .config.nodes.json
 .sessions.json
@@ -162,8 +168,11 @@ htmlcov/
 # 7. NHẬT KÝ KIỂM THỬ & RUNTIME TRACES
 # ------------------------------------------------------------------------------
 logs/*.log
+logs/*.flag
+logs/*.csv
 *.log
 *.log.*
+*.flag
 *.trace
 !logs/.gitkeep
 

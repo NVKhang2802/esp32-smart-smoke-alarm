@@ -42,8 +42,23 @@ constexpr const char* WIFI_SSID          = "Wokwi-GUEST";
 constexpr const char* WIFI_PASS          = "";
 constexpr const char* MQTT_BROKER        = "broker.emqx.io";
 constexpr uint16_t    MQTT_PORT          = 1883;
+
+#if defined(NODE_A02)
+constexpr bool        IS_PRIMARY_NODE    = false;
+constexpr const char* ROOM_ID            = "P303";
+constexpr const char* MQTT_CLIENT_PREFIX = "ESP32_Smoke_Nhom09_A02_";
+constexpr const char* DEVICE_ID          = "ESP32_SMOKE_N09_A02";
+#elif defined(NODE_A03)
+constexpr bool        IS_PRIMARY_NODE    = false;
+constexpr const char* ROOM_ID            = "P304";
+constexpr const char* MQTT_CLIENT_PREFIX = "ESP32_Smoke_Nhom09_A03_";
+constexpr const char* DEVICE_ID          = "ESP32_SMOKE_N09_A03";
+#else
+constexpr bool        IS_PRIMARY_NODE    = true;
+constexpr const char* ROOM_ID            = "P302";
 constexpr const char* MQTT_CLIENT_PREFIX = "ESP32_Smoke_Nhom09_";
 constexpr const char* DEVICE_ID          = "ESP32_SMOKE_N09_A01";
+#endif
 
 // ============================================================================
 // 4. MQTT TOPICS REGISTRY (NHOM09 ENTERPRISE ISOLATION)
@@ -64,10 +79,25 @@ constexpr const char* TOPIC_KEEP_ALIVE_V1    = "Nhom09/smoke/keep_alive";
 // V2 Enterprise Hierarchy (Slide 65 - ThS. Vo Hoang Hai)
 constexpr const char* TOPIC_V2_AUTH_REQ      = "Nhom09/smoke/v2/auth/request";
 constexpr const char* TOPIC_V2_AUTH_RESP     = "Nhom09/smoke/v2/auth/response/#";
+#if defined(NODE_A02)
+constexpr const char* TOPIC_V2_TELEMETRY     = "Nhom09/smoke/v2/HUIT_A/F03/P303/ESP32_SMOKE_N09_A02/telemetry";
+constexpr const char* TOPIC_V2_ALARM         = "Nhom09/smoke/v2/HUIT_A/F03/P303/ESP32_SMOKE_N09_A02/event/alarm";
+constexpr const char* TOPIC_V2_KEEP_ALIVE    = "Nhom09/smoke/v2/HUIT_A/F03/P303/ESP32_SMOKE_N09_A02/keep_alive";
+constexpr const char* TOPIC_V2_STATUS        = "Nhom09/smoke/v2/HUIT_A/F03/P303/ESP32_SMOKE_N09_A02/status";
+constexpr const char* TOPIC_V2_CMD_FILTER    = "Nhom09/smoke/v2/HUIT_A/F03/P303/ESP32_SMOKE_N09_A02/cmd/#";
+#elif defined(NODE_A03)
+constexpr const char* TOPIC_V2_TELEMETRY     = "Nhom09/smoke/v2/HUIT_A/F03/P304/ESP32_SMOKE_N09_A03/telemetry";
+constexpr const char* TOPIC_V2_ALARM         = "Nhom09/smoke/v2/HUIT_A/F03/P304/ESP32_SMOKE_N09_A03/event/alarm";
+constexpr const char* TOPIC_V2_KEEP_ALIVE    = "Nhom09/smoke/v2/HUIT_A/F03/P304/ESP32_SMOKE_N09_A03/keep_alive";
+constexpr const char* TOPIC_V2_STATUS        = "Nhom09/smoke/v2/HUIT_A/F03/P304/ESP32_SMOKE_N09_A03/status";
+constexpr const char* TOPIC_V2_CMD_FILTER    = "Nhom09/smoke/v2/HUIT_A/F03/P304/ESP32_SMOKE_N09_A03/cmd/#";
+#else
 constexpr const char* TOPIC_V2_TELEMETRY     = "Nhom09/smoke/v2/HUIT_A/F03/P302/ESP32_SMOKE_N09_A01/telemetry";
 constexpr const char* TOPIC_V2_ALARM         = "Nhom09/smoke/v2/HUIT_A/F03/P302/ESP32_SMOKE_N09_A01/event/alarm";
 constexpr const char* TOPIC_V2_KEEP_ALIVE    = "Nhom09/smoke/v2/HUIT_A/F03/P302/ESP32_SMOKE_N09_A01/keep_alive";
 constexpr const char* TOPIC_V2_STATUS        = "Nhom09/smoke/v2/HUIT_A/F03/P302/ESP32_SMOKE_N09_A01/status";
+constexpr const char* TOPIC_V2_CMD_FILTER    = "Nhom09/smoke/v2/HUIT_A/F03/P302/ESP32_SMOKE_N09_A01/cmd/#";
+#endif
 
 // ============================================================================
 // 5. TIMING CONSTANTS (IN MILLISECONDS)

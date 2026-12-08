@@ -655,6 +655,52 @@ void test_loop_timing_and_backoff_budget(void) {
 }
 
 // ============================================================================
+// T-F13: Cross-zone evacuation buzzer activates during SAFE and clears safely
+// ============================================================================
+void test_fsm_cross_zone_evacuation_buzzer(void) {
+    Thresholds th = makeThresholds(400.0f);
+    FsmContext ctx;
+
+    FsmOutput outSafe = fsmStep(ctx, { 180.0f, false, false, 1000 }, th);
+    TEST_ASSERT_EQUAL(STATE_SAFE, ctx.state);
+    TEST_ASSERT_EQUAL(BUZZ_OFF, outSafe.buzzer);
+
+    // Trigger Rule 5 evacuation from another room
+    cmdCrossZoneEvac(ctx, true);
+    FsmOutput outEvac = fsmStep(ctx, { 180.0f, false, false, 2000 }, th);
+    TEST_ASSERT_EQUAL(STATE_SAFE, ctx.state);
+    TEST_ASSERT_EQUAL(BUZZ_ALARM, outEvac.buzzer);
+    TEST_ASSERT_FALSE(outEvac.fanOn);
+
+    // Local button silences cross-zone evacuation when local room is SAFE
+    bool silenced = cmdLocalButton(ctx, 3000);
+    TEST_ASSERT_TRUE(silenced);
+    TEST_ASSERT_FALSE(ctx.crossZoneEvac);
+    FsmOutput outSilenced = fsmStep(ctx, { 180.0f, false, false, 4000 }, th);
+    TEST_ASSERT_EQUAL(BUZZ_OFF, outSilenced.buzzer);
+}
+
+// ============================================================================
+// T-C7: Local ALARM safety interlock still blocks MUTE even with crossZoneEvac
+// ============================================================================
+void test_fsm_cross_zone_preserves_alarm_interlock(void) {
+    Thresholds th = makeThresholds(400.0f);
+    FsmContext ctx;
+
+    fsmStep(ctx, { 500.0f, false, false, 1000 }, th);
+    TEST_ASSERT_EQUAL(STATE_ALARM, ctx.state);
+    TEST_ASSERT_TRUE(ctx.alarmLatched);
+
+    cmdCrossZoneEvac(ctx, true);
+    ActionAck muteAck = applyBuzzerAction(ctx, "MUTE", 2000);
+    TEST_ASSERT_EQUAL(ACTION_SAFETY_LOCK, muteAck);
+
+    FsmOutput out = fsmStep(ctx, { 500.0f, false, false, 3000 }, th);
+    TEST_ASSERT_EQUAL(BUZZ_ALARM, out.buzzer);
+    TEST_ASSERT_TRUE(out.fanOn);
+}
+
+// ============================================================================
 // MAIN RUNNER
 // ============================================================================
 int main(int argc, char **argv) {
@@ -689,5 +735,7 @@ int main(int argc, char **argv) {
     RUN_TEST(test_offline_buffer_overflow_and_fifo);
     RUN_TEST(test_network_backoff_state_machine);
     RUN_TEST(test_loop_timing_and_backoff_budget);
+    RUN_TEST(test_fsm_cross_zone_evacuation_buzzer);
+    RUN_TEST(test_fsm_cross_zone_preserves_alarm_interlock);
     return UNITY_END();
 }
