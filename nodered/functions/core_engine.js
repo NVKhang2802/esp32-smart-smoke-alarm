@@ -165,14 +165,14 @@ switch (msg.eventType) {
     break;
   }
   case 'FAULT_INJECTION_CMD':
-    log('INFO', 'FAULT_INJECTION_SEEN', 'Chi ghi nhan; trang thai lay tu telemetry thiet bi', msg.deviceId || 'ESP32_SMOKE_N04_A01');
+    log('INFO', 'FAULT_INJECTION_SEEN', 'Chi ghi nhan; trang thai lay tu telemetry thiet bi', msg.deviceId || 'ESP32_SMOKE_N09_A01');
     break;
 }
 
 flow.set('fleet', fleet);
 if (logs.length) flow.set('history', logs.concat(flow.get('history') || []).slice(0, 80));
 
-const primary = fleet['ESP32_SMOKE_N04_A01'] || Object.values(fleet)[0] || {};
+const primary = fleet['ESP32_SMOKE_N09_A01'] || Object.values(fleet)[0] || {};
 
 return [
   cmds.length ? cmds.map(c => ({ topic: c.topic, payload: JSON.stringify(c.payload), qos: 1 })) : null,

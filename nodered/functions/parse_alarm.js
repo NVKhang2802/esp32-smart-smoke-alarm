@@ -10,7 +10,7 @@ if (typeof d === 'string') {
 if (!d || typeof d !== 'object') return null;
 
 msg.eventType = 'ALARM_EVENT';
-msg.deviceId  = d.device_id || 'ESP32_SMOKE_N04_A01';
+msg.deviceId  = d.device_id || 'ESP32_SMOKE_N09_A01';
 msg.eventName = d.event || 'SMOKE_ALERT';
 msg.severity  = d.severity || 'CRITICAL';
 msg.ppm       = Number(d.ppm !== undefined ? d.ppm : (d.mq2_ppm || 0));

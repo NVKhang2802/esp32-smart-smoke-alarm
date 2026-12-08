@@ -16,7 +16,7 @@ try {
 }
 
 msg.eventType = 'LWT';
-msg.deviceId  = id || 'ESP32_SMOKE_N04_A01';
+msg.deviceId  = id || 'ESP32_SMOKE_N09_A01';
 msg.isOnline  = online;
 
 return msg;

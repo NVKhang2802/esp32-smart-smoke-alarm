@@ -5,14 +5,29 @@ static uint32_t s_freq = 0;
 static uint32_t s_testEnd = 0;
 static bool s_curFan = false;
 
+// Arduino-ESP32 3+ addresses attached pins; older cores address LEDC channels.
+#if defined(ESP_ARDUINO_VERSION_MAJOR) && ESP_ARDUINO_VERSION_MAJOR >= 3
+static void buzzerAttach() {
+  ledcAttach(PIN_BUZZER, BUZZER_PWM_FREQ_HZ, BUZZER_PWM_RES_BITS);
+}
+static void buzzerWriteDuty(uint32_t duty) { ledcWrite(PIN_BUZZER, duty); }
+static void buzzerWriteTone(uint32_t hz) { ledcWriteTone(PIN_BUZZER, hz); }
+#else
+static void buzzerAttach() {
+  ledcSetup(BUZZER_LEDC_CH, BUZZER_PWM_FREQ_HZ, BUZZER_PWM_RES_BITS);
+  ledcAttachPin(PIN_BUZZER, BUZZER_LEDC_CH);
+}
+static void buzzerWriteDuty(uint32_t duty) { ledcWrite(BUZZER_LEDC_CH, duty); }
+static void buzzerWriteTone(uint32_t hz) { ledcWriteTone(BUZZER_LEDC_CH, hz); }
+#endif
+
 void initActuators() {
   pinMode(PIN_RELAY, OUTPUT);
   digitalWrite(PIN_RELAY, LOW);
 
-  ledcSetup(BUZZER_LEDC_CH, BUZZER_PWM_FREQ_HZ, BUZZER_PWM_RES_BITS);
-  ledcAttachPin(PIN_BUZZER, BUZZER_LEDC_CH);
-  ledcWrite(BUZZER_LEDC_CH, BUZZER_DUTY_OFF);
-  ledcWriteTone(BUZZER_LEDC_CH, 0);
+  buzzerAttach();
+  buzzerWriteDuty(BUZZER_DUTY_OFF);
+  buzzerWriteTone(0);
 }
 
 void fanApply(bool on) {
@@ -41,11 +56,11 @@ void buzzerTick(BuzzerMode mode, uint32_t now) {
   s_freq = c.freqHz;
 
   if (c.on) {
-    ledcWriteTone(BUZZER_LEDC_CH, c.freqHz);
-    ledcWrite(BUZZER_LEDC_CH, BUZZER_DUTY_50PCT);
+    buzzerWriteTone(c.freqHz);
+    buzzerWriteDuty(BUZZER_DUTY_50PCT);
   } else {
-    ledcWrite(BUZZER_LEDC_CH, BUZZER_DUTY_OFF);
-    ledcWriteTone(BUZZER_LEDC_CH, 0);
+    buzzerWriteDuty(BUZZER_DUTY_OFF);
+    buzzerWriteTone(0);
   }
 }
 

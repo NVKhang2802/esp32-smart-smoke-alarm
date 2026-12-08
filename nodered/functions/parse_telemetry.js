@@ -12,7 +12,7 @@ if (!d || typeof d !== 'object') return null;
 const num = v => (v === null || v === undefined) ? NaN : Number(v);
 
 msg.eventType = 'TELEMETRY';
-msg.deviceId  = d.device_id || 'ESP32_SMOKE_N04_A01';
+msg.deviceId  = d.device_id || 'ESP32_SMOKE_N09_A01';
 msg.uptime    = d.uptime_s !== undefined ? d.uptime_s : d.uptime_sec;
 msg.mq2Valid  = d.mq2_valid !== false;
 msg.dhtValid  = d.dht_valid !== false;

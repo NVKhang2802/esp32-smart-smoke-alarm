@@ -10,7 +10,7 @@ if (typeof d === 'string') {
 if (!d || typeof d !== 'object') return null;
 
 msg.eventType = 'KEEP_ALIVE';
-msg.deviceId  = d.device_id || 'ESP32_SMOKE_N04_A01';
+msg.deviceId  = d.device_id || 'ESP32_SMOKE_N09_A01';
 msg.uptime    = d.uptime_s !== undefined ? d.uptime_s : d.uptime_sec;
 msg.freeHeap  = Number(d.free_heap_bytes || 0);
 msg.wifiRssi  = Number(d.wifi_rssi_dbm || -60);

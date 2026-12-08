@@ -240,12 +240,12 @@ static void publishKeepAlive() {
   const char* statusStr = (g_fsm.state == STATE_FAULT || g_mq2h.fault) ? "FAULT" : (g_dhth.fault ? "DEGRADED" : "HEALTHY");
   char payload[256];
   snprintf(payload, sizeof(payload),
-    "{\"session_key\":\"%s\",\"device_id\":\"%s\",\"uptime_s\":%lu,\"uptime_sec\":%lu,\"free_heap_bytes\":%u,\"wifi_rssi_dbm\":%d,\"status\":\"%s\",\"fsm_state\":\"%s\"}",
+    "{\"session_key\":\"%s\",\"device_id\":\"%s\",\"uptime_s\":%lu,\"uptime_sec\":%lu,\"free_heap_bytes\":%lu,\"wifi_rssi_dbm\":%d,\"status\":\"%s\",\"fsm_state\":\"%s\"}",
     g_sessionKey,
     DEVICE_ID,
     millis() / 1000,
     millis() / 1000,
-    ESP.getFreeHeap(),
+    static_cast<unsigned long>(ESP.getFreeHeap()),
     WiFi.RSSI(),
     statusStr,
     getFsmStateString(g_fsm.state)
