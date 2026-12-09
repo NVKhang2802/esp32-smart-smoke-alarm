@@ -86,6 +86,8 @@ describe('Node-RED Engine & Functions Unit Tests', () => {
     assert.ok(fanCmd, 'Fan command should be present');
     const fanPayload = JSON.parse(fanCmd.payload);
     assert.strictEqual(fanPayload.action, 'ON');
+    assert.strictEqual(fanPayload.source_mode, 'auto');
+    assert.match(fanPayload.cmd_id, /^[A-Za-z0-9._:-]{1,48}$/);
     assert.strictEqual(fanPayload.reason, 'RULE_2_LOW_HEAT_SMOKE');
 
     const muteCmd = cmds.find(c => c.topic.includes('/cmd/buzzer') && JSON.parse(c.payload).action === 'MUTE');
@@ -164,6 +166,7 @@ describe('Node-RED Engine & Functions Unit Tests', () => {
     try {
       // Setup fleet with A02 on Floor F03 with concrete topology
       const fleet = {
+        A01: { deviceId: 'A01', topology: { building: 'HUIT_A', floor: 'F03', room: 'P302' } },
         A02: {
           deviceId: 'A02',
           status: 'ONLINE',
@@ -330,7 +333,8 @@ describe('Node-RED Engine & Functions Unit Tests', () => {
   // T-N11: Fault injection logging
   test('T-N11: Fault injection commands are logged without altering state directly', () => {
     const fleet = {
-      A01: { deviceId: 'A01', status: 'ONLINE', effective: 'SAFE', deviceState: 'SAFE' }
+      // Recorded SAFE, not the unmeasured SAFE default of older flows.
+      A01: { deviceId: 'A01', status: 'ONLINE', effective: 'SAFE', deviceState: 'SAFE', mq2Valid: true, ppm: 0 }
     };
     flow.set('fleet', fleet);
 
@@ -350,4 +354,94 @@ describe('Node-RED Engine & Functions Unit Tests', () => {
     assert.strictEqual(out[0], null, 'HTTP request must be null when token is missing');
     assert.ok(out[1] && out[1].payload.includes('[A01] Canh bao chay'), 'Output 2 must carry mock text');
   });
+});
+
+// One Node-RED output may contain several messages. Inspect every notification,
+// not just a mock that received the final station visited by the engine.
+for (const staleCount of [2, 3]) {
+  test(`E3: one watchdog tick emits exactly ${staleCount} offline alerts`, (t) => {
+    t.mock.method(Date, 'now', () => 32000);
+    const flow = mkFlow(), engine = load('functions/core_engine.js');
+    const dispatcher = load('functions/alert_dispatcher.js');
+    const devices = ['A01', 'A02', 'A03', 'sentinel'];
+    const fleet = Object.fromEntries(devices.map((id, i) => [id, {
+      deviceId: id, status: 'ONLINE', effective: 'SAFE', lastSeen: i < staleCount ? 1000 : 31000
+    }]));
+    flow.set('fleet', fleet);
+    const tick = () => engine({ eventType: 'WATCHDOG_TICK' }, flow, node, mkEnv());
+    const out = tick(), alerts = out[3] || [];
+    assert.deepStrictEqual(alerts.map(m => m.payload.deviceId).sort(), devices.slice(0, staleCount));
+    for (const msg of alerts) {
+      const [http, debug] = dispatcher(msg, flow, node, mkEnv());
+      assert.strictEqual(http, null);
+      assert.ok(debug.payload.includes('[' + msg.payload.deviceId + ']'));
+    }
+    for (const [i, id] of devices.entries())
+      assert.strictEqual(flow.get('fleet')[id].status, i < staleCount ? 'OFFLINE' : 'ONLINE');
+    assert.strictEqual((tick()[3] || []).length, 0);
+  });
+}
+
+test('MQ2: invalid telemetry is null, skips PPM rules, and cannot clear a held alarm', () => {
+  const parse = load('functions/parse_telemetry.js'), engine = load('functions/core_engine.js');
+  for (const held of [false, true]) {
+    const ctx = mkFlow();
+    const sample = (ppm, valid, state, uptime) => parse({ payload: {
+      device_id: 'ESP32_SMOKE_N09_A01', uptime_s: uptime, mq2_ppm: ppm, mq2_valid: valid,
+      fsm_state: state, temp: 52, dht_valid: true
+    } }, ctx, node, mkEnv());
+    if (held) engine(sample(480, true, 'ALARM', 10), ctx, node, mkEnv());
+    const invalid = sample(null, false, 'SAFE', 12); // a missing measurement is never evidence of recovery
+    assert.strictEqual(invalid.ppm, null);
+    assert.strictEqual(invalid.mq2Valid, false);
+    const [commands] = engine(invalid, ctx, node, mkEnv());
+    assert.strictEqual(commands, null);
+    assert.strictEqual(ctx.get('fleet').ESP32_SMOKE_N09_A01.effective, held ? 'ALARM' : 'FAULT');
+  }
+});
+
+test('telemetry dedup drops siblings but preserves same-uptime PPM/state/quality changes', () => {
+  const parse = load('functions/parse_telemetry.js'), ctx = mkFlow();
+  const base = { device_id: 'ESP32_SMOKE_N09_A01', uptime_s: 52,
+    mq2_ppm: 310, mq2_valid: true, fsm_state: 'SAFE' };
+  const send = (extra) => parse({ payload: { ...base, ...extra } }, ctx, node, mkEnv());
+  assert.ok(send({})); assert.strictEqual(send({}), null);
+  assert.ok(send({ mq2_ppm: 410 }));
+  assert.ok(send({ mq2_ppm: 410, fsm_state: 'ALARM' }));
+  assert.ok(send({ mq2_ppm: 410, fsm_state: 'ALARM', mq2_valid: false }));
+});
+
+test('Command dispatcher accepts exact 432B/72B and rejects +1 UTF-8 byte without echoing payload', () => {
+  const dispatch = load('functions/command_dispatcher.js'), messages = [];
+  const ctx = mkFlow(), sink = {warn: text => messages.push(text)};
+  // é consumes two UTF-8 bytes, one JS code unit.
+  const topic = 'T/' + 'é'.repeat(35), payload = 'é'.repeat(216);
+  assert.strictEqual(Buffer.byteLength(topic), 72); assert.strictEqual(Buffer.byteLength(payload), 432);
+  const send = (topic, payload) => dispatch({topic,payload},ctx,sink,mkEnv());
+  assert.ok(send(topic,payload));
+  assert.strictEqual(send(topic+'a',payload), null);
+  assert.strictEqual(send(topic,payload+'a'), null);
+  assert.strictEqual(messages.length, 2);
+  assert.ok(messages.every(m => !m.includes(payload) && !m.includes(topic)));
+});
+
+test('3AB adapter never coerces missing, numeric strings, non-finite or untrusted values into chart samples', () => {
+  const adapt = load('functions/ui_dashboard_adapter.js');
+  const render = extra => adapt({payload:{mq2Valid:true,dhtValid:true,fsmState:'WARNING',...extra}},mkFlow(),node,mkEnv());
+  for (const state of ['UNKNOWN','FAULT','ALARM','OFFLINE','COOLDOWN','WARNING','SAFE']) {
+    const out = render({fsmState:state,ppm:null,temp:null,hum:null});
+    assert.strictEqual(out[3].payload.split(' · ')[0],state);
+    assert.match(out[3].payload,/N\/A/,'held gauges must not appear current without a sample');
+  }
+  const offline = render({fsmState:'OFFLINE',ppm:120,temp:25,hum:60});
+  assert.deepStrictEqual(offline.slice(0,3),[null,null,null], 'offline cached readings are not live');
+  for (const invalid of [null,undefined,NaN,Infinity,-Infinity,'','0',false]) {
+    const out = render({ppm:invalid,temp:invalid,hum:invalid});
+    assert.deepStrictEqual(out.slice(0,3),[null,null,null]);
+    assert.strictEqual(out[3].payload.split(' · ')[0],'WARNING');
+  }
+  for (const [mq2Valid,dhtValid,expected] of [[false,true,[null,0,0]],[true,false,[0,null,null]]]) {
+    const out = render({ppm:0,temp:0,hum:0,mq2Valid,dhtValid});
+    assert.deepStrictEqual(out.slice(0,3).map(m => m === null ? null : m.payload),expected);
+  }
 });
