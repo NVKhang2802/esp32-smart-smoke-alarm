@@ -1,34 +1,12 @@
-#ifndef OFFLINE_BUFFER_H
-#define OFFLINE_BUFFER_H
-
+#pragma once
 #include <Arduino.h>
 #include <PubSubClient.h>
-#include "ring_buffer.h"
-
-/**
- * @file offline_buffer.h
- * @brief Vong dem tinh luu tru ngoai tuyen (Zero-Heap Allocation Circular Buffer)
- * @details Tuan 7: Ghi nho 20 ban ghi telemetry gan nhat khi mat mang va dong bo tu dong len MQTT
- */
+#include "offline_delivery.h"
 
 constexpr size_t OFFLINE_BUF_SIZE = 20;
-
-struct OfflineRecord {
-  unsigned long timestamp;
-  float ppm;
-  float temp;
-  float hum;
-  bool fan;
-  bool buzzer;
-  bool mq2Valid;
-  bool dhtValid;
-  char state[16];
-  char eventType[16]; // "TELEMETRY" or "ALARM_EVENT"
-};
-
 void initOfflineBuffer();
-void pushOfflineRecord(float ppm, float temp, float hum, bool fan, bool buzzer, const char* stateStr, const char* eventType = "TELEMETRY", bool mq2Valid = true, bool dhtValid = true);
-void flushOfflineBuffer(PubSubClient& client, const char* topic, int maxBatch = 5);
+bool pushOfflineRecord(history::Identity id, uint32_t captureUptimeSeconds, float ppm, float temp, float hum, bool fan, bool buzzer,
+                       const char* state, const char* kind, bool mq2Valid, bool dhtValid);
+void flushOfflineBuffer(PubSubClient& client, uint32_t now, uint32_t& formatErrors);
 int getOfflineBufferCount();
-
-#endif // OFFLINE_BUFFER_H
+uint32_t getOfflineOverflowCount();

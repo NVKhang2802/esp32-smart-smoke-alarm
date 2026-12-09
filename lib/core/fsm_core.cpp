@@ -1,4 +1,5 @@
 #include "fsm_core.h"
+#include "ema_filter.h"
 
 static bool reached(uint32_t now, uint32_t t) {
     return (int32_t)(now - t) >= 0;
@@ -6,7 +7,7 @@ static bool reached(uint32_t now, uint32_t t) {
 
 static FsmOutput out(const FsmContext& c, bool forceFan, BuzzerMode m) {
     FsmOutput o;
-    o.fanOn = forceFan || (c.manualMode && c.manualFan);
+    o.fanOn = forceFan || (c.manualMode ? c.manualFan : c.autoFanAssist);
     o.buzzerMuted = c.muted && m != BUZZ_OFF;
     o.buzzer = o.buzzerMuted ? BUZZ_OFF : m;
     return o;
@@ -17,9 +18,12 @@ FsmOutput fsmStep(FsmContext& c, const FsmInput& in, const Thresholds& th) {
         c.muted = false;
     }
 
+    const bool usable = in.mq2SampleValid && !in.mq2Fault && validPpm(in.ppm);
+    const bool freshSafe = usable && in.mq2Fresh && in.ppm <= th.safe;
+
     // 1. Đang chốt ALARM: giữ tới khi khói <= safe; mất cảm biến vẫn giữ ALARM
     if (c.alarmLatched) {
-        if (in.mq2Fault || in.ppm > th.safe) {
+        if (!freshSafe) {
             c.state = STATE_ALARM;
             return out(c, true, BUZZ_ALARM);
         }
@@ -31,7 +35,7 @@ FsmOutput fsmStep(FsmContext& c, const FsmInput& in, const Thresholds& th) {
     }
 
     // 2. Vào ALARM (chỉ khi MQ-2 hợp lệ). Xóa mute CHỈ ở cạnh vào ALARM
-    if (!in.mq2Fault && in.ppm >= th.alarm) {
+    if (usable && in.ppm >= th.alarm) {
         c.alarmLatched = true;
         c.cooldownActive = false;
         c.muted = false; // Xóa mute ở cạnh vào ALARM
@@ -53,9 +57,13 @@ FsmOutput fsmStep(FsmContext& c, const FsmInput& in, const Thresholds& th) {
             return out(c, true, c.crossZoneEvac ? BUZZ_ALARM : BUZZ_OFF);
         }
         c.cooldownActive = false;
+        c.autoFanAssist = false;
     }
 
     // 5. WARNING / SAFE
-    c.state = (in.ppm > th.safe || in.dhtFault) ? STATE_WARNING : STATE_SAFE;
+    // An assist issued outside an alarm also expires on a confirmed safe
+    // reading, not the cached value used to acknowledge the command.
+    if (freshSafe) c.autoFanAssist = false;
+    c.state = (!usable || in.ppm > th.safe || in.dhtFault) ? STATE_WARNING : STATE_SAFE;
     return out(c, false, c.crossZoneEvac ? BUZZ_ALARM : BUZZ_OFF);
 }

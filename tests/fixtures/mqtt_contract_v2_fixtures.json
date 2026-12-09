@@ -253,89 +253,99 @@
     },
     {
       "id": "SMOKE_ALARM-v1",
-      "shape": "target",
+      "shape": "firmware_golden",
       "topic": "L/event/alarm",
       "qos": 0,
       "retain": false,
       "payload": {
-        "schema_ver": 2,
         "device_id": "ESP32_SMOKE_N09_A01",
-        "boot_id": "fixture-boot-A01",
-        "seq": 11,
-        "event_id": "fixture-A01-event11",
         "uptime_s": 22,
         "event": "SMOKE_ALERT",
         "severity": "CRITICAL",
         "ppm": 455,
         "threshold": 400,
-        "msg": "Ví dụ ngoại tuyến"
+        "msg": "CANH BAO: Khoi vuot nguong! Coi va Quat da bat!",
+        "schema_ver": 2,
+        "boot_id": "1A2B3C4D",
+        "seq": 11,
+        "event_id": "ESP32_SMOKE_N09_A01-1A2B3C4D-11",
+        "event_type": "SMOKE_ALARM"
       },
-      "payload_utf8_bytes": 238
+      "payload_utf8_bytes": 292,
+      "wire_utf8": "{\"device_id\":\"ESP32_SMOKE_N09_A01\",\"uptime_s\":22,\"event\":\"SMOKE_ALERT\",\"severity\":\"CRITICAL\",\"ppm\":455.0,\"threshold\":400.0,\"msg\":\"CANH BAO: Khoi vuot nguong! Coi va Quat da bat!\",\"schema_ver\":2,\"boot_id\":\"1A2B3C4D\",\"seq\":11,\"event_id\":\"ESP32_SMOKE_N09_A01-1A2B3C4D-11\",\"event_type\":\"SMOKE_ALARM\"}",
+      "wire_utf8_bytes": 296
     },
     {
       "id": "SMOKE_ALARM-v2",
-      "shape": "target",
+      "shape": "firmware_golden",
       "topic": "D:A01/event/alarm",
       "qos": 0,
       "retain": false,
       "payload": {
-        "schema_ver": 2,
         "device_id": "ESP32_SMOKE_N09_A01",
-        "boot_id": "fixture-boot-A01",
-        "seq": 11,
-        "event_id": "fixture-A01-event11",
         "uptime_s": 22,
         "event": "SMOKE_ALERT",
         "severity": "CRITICAL",
         "ppm": 455,
         "threshold": 400,
-        "msg": "Ví dụ ngoại tuyến",
+        "msg": "CANH BAO: Khoi vuot nguong! Coi va Quat da bat!",
+        "schema_ver": 2,
+        "boot_id": "1A2B3C4D",
+        "seq": 11,
+        "event_id": "ESP32_SMOKE_N09_A01-1A2B3C4D-11",
         "event_type": "SMOKE_ALARM"
       },
-      "payload_utf8_bytes": 265
+      "payload_utf8_bytes": 292,
+      "wire_utf8": "{\"device_id\":\"ESP32_SMOKE_N09_A01\",\"uptime_s\":22,\"event\":\"SMOKE_ALERT\",\"severity\":\"CRITICAL\",\"ppm\":455.0,\"threshold\":400.0,\"msg\":\"CANH BAO: Khoi vuot nguong! Coi va Quat da bat!\",\"schema_ver\":2,\"boot_id\":\"1A2B3C4D\",\"seq\":11,\"event_id\":\"ESP32_SMOKE_N09_A01-1A2B3C4D-11\",\"event_type\":\"SMOKE_ALARM\"}",
+      "wire_utf8_bytes": 296
     },
     {
       "id": "SMOKE_SAFE-v1",
-      "shape": "target",
+      "shape": "firmware_golden",
       "topic": "L/event/alarm",
       "qos": 0,
       "retain": false,
       "payload": {
-        "schema_ver": 2,
         "device_id": "ESP32_SMOKE_N09_A01",
-        "boot_id": "fixture-boot-A01",
-        "seq": 12,
-        "event_id": "fixture-A01-event12",
         "uptime_s": 24,
         "event": "SMOKE_SAFE",
         "severity": "NORMAL",
         "ppm": 260,
         "threshold": 300,
-        "msg": "Ví dụ ngoại tuyến"
+        "msg": "AN TOAN: Nong do khoi da ve muc an toan. Bat dau Purge 30s.",
+        "schema_ver": 2,
+        "boot_id": "1A2B3C4D",
+        "seq": 12,
+        "event_id": "ESP32_SMOKE_N09_A01-1A2B3C4D-12",
+        "event_type": "SMOKE_SAFE"
       },
-      "payload_utf8_bytes": 235
+      "payload_utf8_bytes": 300,
+      "wire_utf8": "{\"device_id\":\"ESP32_SMOKE_N09_A01\",\"uptime_s\":24,\"event\":\"SMOKE_SAFE\",\"severity\":\"NORMAL\",\"ppm\":260.0,\"threshold\":300.0,\"msg\":\"AN TOAN: Nong do khoi da ve muc an toan. Bat dau Purge 30s.\",\"schema_ver\":2,\"boot_id\":\"1A2B3C4D\",\"seq\":12,\"event_id\":\"ESP32_SMOKE_N09_A01-1A2B3C4D-12\",\"event_type\":\"SMOKE_SAFE\"}",
+      "wire_utf8_bytes": 304
     },
     {
       "id": "SMOKE_SAFE-v2",
-      "shape": "target",
+      "shape": "firmware_golden",
       "topic": "D:A01/event/alarm",
       "qos": 0,
       "retain": false,
       "payload": {
-        "schema_ver": 2,
         "device_id": "ESP32_SMOKE_N09_A01",
-        "boot_id": "fixture-boot-A01",
-        "seq": 12,
-        "event_id": "fixture-A01-event12",
         "uptime_s": 24,
         "event": "SMOKE_SAFE",
         "severity": "NORMAL",
         "ppm": 260,
         "threshold": 300,
-        "msg": "Ví dụ ngoại tuyến",
+        "msg": "AN TOAN: Nong do khoi da ve muc an toan. Bat dau Purge 30s.",
+        "schema_ver": 2,
+        "boot_id": "1A2B3C4D",
+        "seq": 12,
+        "event_id": "ESP32_SMOKE_N09_A01-1A2B3C4D-12",
         "event_type": "SMOKE_SAFE"
       },
-      "payload_utf8_bytes": 261
+      "payload_utf8_bytes": 300,
+      "wire_utf8": "{\"device_id\":\"ESP32_SMOKE_N09_A01\",\"uptime_s\":24,\"event\":\"SMOKE_SAFE\",\"severity\":\"NORMAL\",\"ppm\":260.0,\"threshold\":300.0,\"msg\":\"AN TOAN: Nong do khoi da ve muc an toan. Bat dau Purge 30s.\",\"schema_ver\":2,\"boot_id\":\"1A2B3C4D\",\"seq\":12,\"event_id\":\"ESP32_SMOKE_N09_A01-1A2B3C4D-12\",\"event_type\":\"SMOKE_SAFE\"}",
+      "wire_utf8_bytes": 304
     },
     {
       "id": "sensor-fault",
@@ -423,18 +433,26 @@
       "qos": 0,
       "retain": false,
       "payload": {
-        "schema_ver": 2,
         "device_id": "ESP32_SMOKE_N09_A01",
-        "cmd_id": "fixture-rule1-local",
-        "cmd": "BUZZER",
+        "cmd": "cmd_buzzer",
         "result": "ACCEPTED",
+        "detail": "UNMUTED",
+        "fan": "ON",
+        "buzzer": "ON",
+        "mode": "AUTO",
+        "fsm_state": "ALARM",
+        "schema_ver": 2,
+        "cmd_id": "fixture-rule1-local",
         "source_mode": "auto",
         "applied_state": {
+          "fan": "ON",
           "buzzer": "ON",
-          "fsm_state": "ALARM"
+          "mode": "AUTO",
+          "fsm_state": "ALARM",
+          "evac_active": false
         }
       },
-      "payload_utf8_bytes": 189
+      "payload_utf8_bytes": 316
     },
     {
       "id": "rule5-telemetry",
@@ -580,19 +598,28 @@
       "qos": 0,
       "retain": false,
       "payload": {
-        "schema_ver": 2,
         "device_id": "ESP32_SMOKE_N09_A01",
-        "cmd_id": "fixture-DAY-A01",
-        "cmd": "SCHEDULER",
+        "cmd": "cmd_scheduler",
         "result": "ACCEPTED",
+        "detail": "DAY_MODE_400PPM",
+        "fan": "OFF",
+        "buzzer": "OFF",
+        "mode": "AUTO",
+        "fsm_state": "SAFE",
+        "schema_ver": 2,
+        "cmd_id": "fixture-DAY-A01",
         "source_mode": "auto",
         "applied_state": {
+          "fan": "OFF",
+          "buzzer": "OFF",
+          "mode": "AUTO",
+          "fsm_state": "SAFE",
           "schedule": "DAY",
           "alarm_th": 400,
           "safe_th": 300
         }
       },
-      "payload_utf8_bytes": 200
+      "payload_utf8_bytes": 351
     },
     {
       "id": "fixture-DAY-A02",
@@ -616,19 +643,28 @@
       "qos": 0,
       "retain": false,
       "payload": {
-        "schema_ver": 2,
         "device_id": "ESP32_SMOKE_N09_A02",
-        "cmd_id": "fixture-DAY-A02",
-        "cmd": "SCHEDULER",
+        "cmd": "cmd_scheduler",
         "result": "ACCEPTED",
+        "detail": "DAY_MODE_400PPM",
+        "fan": "OFF",
+        "buzzer": "OFF",
+        "mode": "AUTO",
+        "fsm_state": "SAFE",
+        "schema_ver": 2,
+        "cmd_id": "fixture-DAY-A02",
         "source_mode": "auto",
         "applied_state": {
+          "fan": "OFF",
+          "buzzer": "OFF",
+          "mode": "AUTO",
+          "fsm_state": "SAFE",
           "schedule": "DAY",
           "alarm_th": 400,
           "safe_th": 300
         }
       },
-      "payload_utf8_bytes": 200
+      "payload_utf8_bytes": 351
     },
     {
       "id": "fixture-DAY-A03",
@@ -652,19 +688,28 @@
       "qos": 0,
       "retain": false,
       "payload": {
-        "schema_ver": 2,
         "device_id": "ESP32_SMOKE_N09_A03",
-        "cmd_id": "fixture-DAY-A03",
-        "cmd": "SCHEDULER",
+        "cmd": "cmd_scheduler",
         "result": "ACCEPTED",
+        "detail": "DAY_MODE_400PPM",
+        "fan": "OFF",
+        "buzzer": "OFF",
+        "mode": "AUTO",
+        "fsm_state": "SAFE",
+        "schema_ver": 2,
+        "cmd_id": "fixture-DAY-A03",
         "source_mode": "auto",
         "applied_state": {
+          "fan": "OFF",
+          "buzzer": "OFF",
+          "mode": "AUTO",
+          "fsm_state": "SAFE",
           "schedule": "DAY",
           "alarm_th": 400,
           "safe_th": 300
         }
       },
-      "payload_utf8_bytes": 200
+      "payload_utf8_bytes": 351
     },
     {
       "id": "fixture-NIGHT-A01",
@@ -683,24 +728,35 @@
     },
     {
       "id": "ack-fixture-NIGHT-A01",
-      "shape": "target",
+      "shape": "firmware_golden",
       "topic": "D:A01/status",
       "qos": 0,
       "retain": false,
       "payload": {
-        "schema_ver": 2,
         "device_id": "ESP32_SMOKE_N09_A01",
-        "cmd_id": "fixture-NIGHT-A01",
-        "cmd": "SCHEDULER",
+        "cmd": "cmd_scheduler",
         "result": "ACCEPTED",
+        "detail": "NIGHT_MODE_350PPM",
+        "fan": "OFF",
+        "buzzer": "OFF",
+        "mode": "AUTO",
+        "fsm_state": "SAFE",
+        "schema_ver": 2,
+        "cmd_id": "fixture-NIGHT-A01",
         "source_mode": "auto",
         "applied_state": {
+          "fan": "OFF",
+          "buzzer": "OFF",
+          "mode": "AUTO",
+          "fsm_state": "SAFE",
           "schedule": "NIGHT",
           "alarm_th": 350,
           "safe_th": 262.5
         }
       },
-      "payload_utf8_bytes": 206
+      "payload_utf8_bytes": 359,
+      "wire_utf8": "{\"device_id\":\"ESP32_SMOKE_N09_A01\",\"cmd\":\"cmd_scheduler\",\"result\":\"ACCEPTED\",\"detail\":\"NIGHT_MODE_350PPM\",\"fan\":\"OFF\",\"buzzer\":\"OFF\",\"mode\":\"AUTO\",\"fsm_state\":\"SAFE\",\"schema_ver\":2,\"cmd_id\":\"fixture-NIGHT-A01\",\"source_mode\":\"auto\",\"applied_state\":{\"fan\":\"OFF\",\"buzzer\":\"OFF\",\"mode\":\"AUTO\",\"fsm_state\":\"SAFE\",\"schedule\":\"NIGHT\",\"alarm_th\":350,\"safe_th\":262.5}}",
+      "wire_utf8_bytes": 359
     },
     {
       "id": "fixture-NIGHT-A02",
@@ -724,19 +780,28 @@
       "qos": 0,
       "retain": false,
       "payload": {
-        "schema_ver": 2,
         "device_id": "ESP32_SMOKE_N09_A02",
-        "cmd_id": "fixture-NIGHT-A02",
-        "cmd": "SCHEDULER",
+        "cmd": "cmd_scheduler",
         "result": "ACCEPTED",
+        "detail": "NIGHT_MODE_350PPM",
+        "fan": "OFF",
+        "buzzer": "OFF",
+        "mode": "AUTO",
+        "fsm_state": "SAFE",
+        "schema_ver": 2,
+        "cmd_id": "fixture-NIGHT-A02",
         "source_mode": "auto",
         "applied_state": {
+          "fan": "OFF",
+          "buzzer": "OFF",
+          "mode": "AUTO",
+          "fsm_state": "SAFE",
           "schedule": "NIGHT",
           "alarm_th": 350,
           "safe_th": 262.5
         }
       },
-      "payload_utf8_bytes": 206
+      "payload_utf8_bytes": 359
     },
     {
       "id": "fixture-NIGHT-A03",
@@ -760,19 +825,28 @@
       "qos": 0,
       "retain": false,
       "payload": {
-        "schema_ver": 2,
         "device_id": "ESP32_SMOKE_N09_A03",
-        "cmd_id": "fixture-NIGHT-A03",
-        "cmd": "SCHEDULER",
+        "cmd": "cmd_scheduler",
         "result": "ACCEPTED",
+        "detail": "NIGHT_MODE_350PPM",
+        "fan": "OFF",
+        "buzzer": "OFF",
+        "mode": "AUTO",
+        "fsm_state": "SAFE",
+        "schema_ver": 2,
+        "cmd_id": "fixture-NIGHT-A03",
         "source_mode": "auto",
         "applied_state": {
+          "fan": "OFF",
+          "buzzer": "OFF",
+          "mode": "AUTO",
+          "fsm_state": "SAFE",
           "schedule": "NIGHT",
           "alarm_th": 350,
           "safe_th": 262.5
         }
       },
-      "payload_utf8_bytes": 206
+      "payload_utf8_bytes": 359
     },
     {
       "id": "fixture-manual-fan",
@@ -796,18 +870,25 @@
       "qos": 0,
       "retain": false,
       "payload": {
-        "schema_ver": 2,
         "device_id": "ESP32_SMOKE_N09_A02",
-        "cmd_id": "fixture-manual-fan",
-        "cmd": "FAN",
+        "cmd": "cmd_fan",
         "result": "ACCEPTED",
+        "detail": "FAN_ON",
+        "fan": "ON",
+        "buzzer": "OFF",
+        "mode": "MANUAL",
+        "fsm_state": "SAFE",
+        "schema_ver": 2,
+        "cmd_id": "fixture-manual-fan",
         "source_mode": "manual",
         "applied_state": {
           "fan": "ON",
+          "buzzer": "OFF",
+          "mode": "MANUAL",
           "fsm_state": "SAFE"
         }
       },
-      "payload_utf8_bytes": 183
+      "payload_utf8_bytes": 297
     },
     {
       "id": "reset-v1",
@@ -846,17 +927,26 @@
       "qos": 0,
       "retain": false,
       "payload": {
-        "schema_ver": 2,
         "device_id": "ESP32_SMOKE_N09_A01",
-        "cmd_id": "fixture-reset-A01",
-        "cmd": "BUZZER",
+        "cmd": "cmd_buzzer",
         "result": "ACCEPTED",
+        "detail": "EVAC_CLEARED",
+        "fan": "ON",
+        "buzzer": "ON",
+        "mode": "AUTO",
+        "fsm_state": "ALARM",
+        "schema_ver": 2,
+        "cmd_id": "fixture-reset-A01",
         "source_mode": "manual",
         "applied_state": {
+          "fan": "ON",
+          "buzzer": "ON",
+          "mode": "AUTO",
+          "fsm_state": "ALARM",
           "evac_active": false
         }
       },
-      "payload_utf8_bytes": 175
+      "payload_utf8_bytes": 321
     },
     {
       "id": "history-legacy-anonymous",
@@ -881,29 +971,32 @@
     },
     {
       "id": "history-flat",
-      "shape": "target",
+      "shape": "firmware_golden",
       "topic": "L/history/sync",
       "qos": 0,
       "retain": false,
       "payload": {
         "schema_ver": 2,
         "device_id": "ESP32_SMOKE_N09_A02",
-        "boot_id": "fixture-boot-A02",
+        "boot_id": "1A2B3C4D",
         "seq": 20,
-        "event_id": "fixture-history-20",
-        "sync_seq": 1,
+        "event_id": "ESP32_SMOKE_N09_A02-1A2B3C4D-20",
+        "sync_seq": 20,
         "ts": 40,
         "type": "TELEMETRY",
-        "mq2_ppm": 190,
-        "temp": 26,
-        "hum": 55,
+        "event_type": "TELEMETRY",
+        "mq2_ppm": 190.5,
+        "temp": 26.5,
+        "hum": 55.5,
         "fan": "OFF",
         "buzzer": "OFF",
         "state": "SAFE",
         "mq2_valid": true,
         "dht_valid": true
       },
-      "payload_utf8_bytes": 269
+      "payload_utf8_bytes": 306,
+      "wire_utf8": "{\"schema_ver\":2,\"device_id\":\"ESP32_SMOKE_N09_A02\",\"boot_id\":\"1A2B3C4D\",\"seq\":20,\"event_id\":\"ESP32_SMOKE_N09_A02-1A2B3C4D-20\",\"sync_seq\":20,\"ts\":40,\"type\":\"TELEMETRY\",\"event_type\":\"TELEMETRY\",\"mq2_ppm\":190.5,\"temp\":26.5,\"hum\":55.5,\"fan\":\"OFF\",\"buzzer\":\"OFF\",\"state\":\"SAFE\",\"mq2_valid\":true,\"dht_valid\":true}",
+      "wire_utf8_bytes": 306
     },
     {
       "id": "history-batch-too-large",
@@ -917,15 +1010,16 @@
         "records": [
           {
             "device_id": "ESP32_SMOKE_N09_A02",
-            "boot_id": "fixture-boot-A02",
+            "boot_id": "1A2B3C4D",
             "seq": 20,
-            "event_id": "fixture-history-20",
-            "sync_seq": 1,
+            "event_id": "ESP32_SMOKE_N09_A02-1A2B3C4D-20",
+            "sync_seq": 20,
             "ts": 40,
             "type": "TELEMETRY",
-            "mq2_ppm": 190,
-            "temp": 26,
-            "hum": 55,
+            "event_type": "TELEMETRY",
+            "mq2_ppm": 190.5,
+            "temp": 26.5,
+            "hum": 55.5,
             "fan": "OFF",
             "buzzer": "OFF",
             "state": "SAFE",
@@ -934,15 +1028,16 @@
           },
           {
             "device_id": "ESP32_SMOKE_N09_A02",
-            "boot_id": "fixture-boot-A02",
+            "boot_id": "1A2B3C4D",
             "seq": 21,
-            "event_id": "fixture-history-21",
-            "sync_seq": 2,
+            "event_id": "ESP32_SMOKE_N09_A02-1A2B3C4D-21",
+            "sync_seq": 21,
             "ts": 42,
             "type": "TELEMETRY",
-            "mq2_ppm": 190,
-            "temp": 26,
-            "hum": 55,
+            "event_type": "TELEMETRY",
+            "mq2_ppm": 190.5,
+            "temp": 26.5,
+            "hum": 55.5,
             "fan": "OFF",
             "buzzer": "OFF",
             "state": "SAFE",
@@ -951,7 +1046,7 @@
           }
         ]
       },
-      "payload_utf8_bytes": 572
+      "payload_utf8_bytes": 646
     },
     {
       "id": "middleware-birth",
@@ -996,7 +1091,7 @@
       "retain": true,
       "payload": {
         "device_id": "ESP32_SMOKE_N09_A01",
-        "status": "OFFLINE",
+        "status": "offline",
         "eventType": "LWT"
       },
       "payload_utf8_bytes": 72
@@ -1023,7 +1118,7 @@
       "retain": true,
       "payload": {
         "device_id": "ESP32_SMOKE_N09_A02",
-        "status": "OFFLINE",
+        "status": "offline",
         "eventType": "LWT"
       },
       "payload_utf8_bytes": 72
@@ -1050,7 +1145,7 @@
       "retain": true,
       "payload": {
         "device_id": "ESP32_SMOKE_N09_A03",
-        "status": "OFFLINE",
+        "status": "offline",
         "eventType": "LWT"
       },
       "payload_utf8_bytes": 72
@@ -1081,15 +1176,16 @@
         "records": [
           {
             "device_id": "ESP32_SMOKE_N09_A02",
-            "boot_id": "fixture-boot-A02",
+            "boot_id": "1A2B3C4D",
             "seq": 20,
-            "event_id": "fixture-history-20",
-            "sync_seq": 1,
+            "event_id": "ESP32_SMOKE_N09_A02-1A2B3C4D-20",
+            "sync_seq": 20,
             "ts": 40,
             "type": "TELEMETRY",
-            "mq2_ppm": 190,
-            "temp": 26,
-            "hum": 55,
+            "event_type": "TELEMETRY",
+            "mq2_ppm": 190.5,
+            "temp": 26.5,
+            "hum": 55.5,
             "fan": "OFF",
             "buzzer": "OFF",
             "state": "SAFE",
@@ -1098,7 +1194,7 @@
           }
         ]
       },
-      "payload_utf8_bytes": 317
+      "payload_utf8_bytes": 354
     },
     {
       "id": "history-batch-2",
@@ -1112,15 +1208,16 @@
         "records": [
           {
             "device_id": "ESP32_SMOKE_N09_A02",
-            "boot_id": "fixture-boot-A02",
+            "boot_id": "1A2B3C4D",
             "seq": 21,
-            "event_id": "fixture-history-21",
-            "sync_seq": 2,
+            "event_id": "ESP32_SMOKE_N09_A02-1A2B3C4D-21",
+            "sync_seq": 21,
             "ts": 42,
             "type": "TELEMETRY",
-            "mq2_ppm": 190,
-            "temp": 26,
-            "hum": 55,
+            "event_type": "TELEMETRY",
+            "mq2_ppm": 190.5,
+            "temp": 26.5,
+            "hum": 55.5,
             "fan": "OFF",
             "buzzer": "OFF",
             "state": "SAFE",
@@ -1129,7 +1226,572 @@
           }
         ]
       },
-      "payload_utf8_bytes": 317
+      "payload_utf8_bytes": 354
+    },
+    {
+      "id": "ack-fixture-rule1-fan",
+      "shape": "target",
+      "topic": "D:A01/status",
+      "qos": 0,
+      "retain": false,
+      "payload": {
+        "device_id": "ESP32_SMOKE_N09_A01",
+        "cmd": "cmd_fan",
+        "result": "ACCEPTED",
+        "detail": "FAN_ON",
+        "fan": "ON",
+        "buzzer": "ON",
+        "mode": "AUTO",
+        "fsm_state": "ALARM",
+        "schema_ver": 2,
+        "cmd_id": "fixture-rule1-fan",
+        "source_mode": "auto",
+        "applied_state": {
+          "fan": "ON",
+          "buzzer": "ON",
+          "mode": "AUTO",
+          "fsm_state": "ALARM"
+        }
+      },
+      "payload_utf8_bytes": 290
+    },
+    {
+      "id": "fixture-manual-mode",
+      "shape": "target",
+      "topic": "D:A01/cmd/mode",
+      "qos": 1,
+      "retain": false,
+      "payload": {
+        "schema_ver": 2,
+        "device_id": "ESP32_SMOKE_N09_A01",
+        "cmd_id": "fixture-manual-mode",
+        "source_mode": "manual",
+        "mode": "AUTO"
+      },
+      "payload_utf8_bytes": 118
+    },
+    {
+      "id": "ack-fixture-manual-mode",
+      "shape": "target",
+      "topic": "D:A01/status",
+      "qos": 0,
+      "retain": false,
+      "payload": {
+        "device_id": "ESP32_SMOKE_N09_A01",
+        "cmd": "cmd_mode",
+        "result": "ACCEPTED",
+        "detail": "AUTO_MODE",
+        "fan": "OFF",
+        "buzzer": "OFF",
+        "mode": "AUTO",
+        "fsm_state": "SAFE",
+        "schema_ver": 2,
+        "cmd_id": "fixture-manual-mode",
+        "source_mode": "manual",
+        "applied_state": {
+          "fan": "OFF",
+          "buzzer": "OFF",
+          "mode": "AUTO",
+          "fsm_state": "SAFE"
+        }
+      },
+      "payload_utf8_bytes": 300
+    },
+    {
+      "id": "ack-fixture-rule1-fan-v1",
+      "shape": "target",
+      "topic": "L/status",
+      "qos": 0,
+      "retain": false,
+      "payload": {
+        "device_id": "ESP32_SMOKE_N09_A01",
+        "cmd": "cmd_fan",
+        "result": "ACCEPTED",
+        "detail": "FAN_ON",
+        "fan": "ON",
+        "buzzer": "ON",
+        "mode": "AUTO",
+        "fsm_state": "ALARM",
+        "schema_ver": 2,
+        "cmd_id": "fixture-rule1-fan",
+        "source_mode": "auto",
+        "applied_state": {
+          "fan": "ON",
+          "buzzer": "ON",
+          "mode": "AUTO",
+          "fsm_state": "ALARM"
+        }
+      },
+      "payload_utf8_bytes": 290
+    },
+    {
+      "id": "ack-fixture-rule1-local-v1",
+      "shape": "target",
+      "topic": "L/status",
+      "qos": 0,
+      "retain": false,
+      "payload": {
+        "device_id": "ESP32_SMOKE_N09_A01",
+        "cmd": "cmd_buzzer",
+        "result": "ACCEPTED",
+        "detail": "UNMUTED",
+        "fan": "ON",
+        "buzzer": "ON",
+        "mode": "AUTO",
+        "fsm_state": "ALARM",
+        "schema_ver": 2,
+        "cmd_id": "fixture-rule1-local",
+        "source_mode": "auto",
+        "applied_state": {
+          "fan": "ON",
+          "buzzer": "ON",
+          "mode": "AUTO",
+          "fsm_state": "ALARM",
+          "evac_active": false
+        }
+      },
+      "payload_utf8_bytes": 316
+    },
+    {
+      "id": "ack-fixture-DAY-A01-v1",
+      "shape": "target",
+      "topic": "L/status",
+      "qos": 0,
+      "retain": false,
+      "payload": {
+        "device_id": "ESP32_SMOKE_N09_A01",
+        "cmd": "cmd_scheduler",
+        "result": "ACCEPTED",
+        "detail": "DAY_MODE_400PPM",
+        "fan": "OFF",
+        "buzzer": "OFF",
+        "mode": "AUTO",
+        "fsm_state": "SAFE",
+        "schema_ver": 2,
+        "cmd_id": "fixture-DAY-A01",
+        "source_mode": "auto",
+        "applied_state": {
+          "fan": "OFF",
+          "buzzer": "OFF",
+          "mode": "AUTO",
+          "fsm_state": "SAFE",
+          "schedule": "DAY",
+          "alarm_th": 400,
+          "safe_th": 300
+        }
+      },
+      "payload_utf8_bytes": 351
+    },
+    {
+      "id": "ack-fixture-manual-mode-v1",
+      "shape": "target",
+      "topic": "L/status",
+      "qos": 0,
+      "retain": false,
+      "payload": {
+        "device_id": "ESP32_SMOKE_N09_A01",
+        "cmd": "cmd_mode",
+        "result": "ACCEPTED",
+        "detail": "AUTO_MODE",
+        "fan": "OFF",
+        "buzzer": "OFF",
+        "mode": "AUTO",
+        "fsm_state": "SAFE",
+        "schema_ver": 2,
+        "cmd_id": "fixture-manual-mode",
+        "source_mode": "manual",
+        "applied_state": {
+          "fan": "OFF",
+          "buzzer": "OFF",
+          "mode": "AUTO",
+          "fsm_state": "SAFE"
+        }
+      },
+      "payload_utf8_bytes": 300
+    },
+    {
+      "id": "ack-legacy-uncorrelated",
+      "shape": "legacy",
+      "topic": "L/status",
+      "qos": 0,
+      "retain": false,
+      "payload": {
+        "device_id": "ESP32_SMOKE_N09_A01",
+        "cmd": "cmd_fan",
+        "result": "ACCEPTED",
+        "detail": "FAN_ON",
+        "fan": "ON",
+        "buzzer": "ON",
+        "mode": "MANUAL",
+        "fsm_state": "ALARM"
+      },
+      "payload_utf8_bytes": 150
+    },
+    {
+      "id": "fixture-blocked-fan",
+      "shape": "target",
+      "topic": "D:A02/cmd/fan",
+      "qos": 1,
+      "retain": false,
+      "payload": {
+        "schema_ver": 2,
+        "device_id": "ESP32_SMOKE_N09_A02",
+        "cmd_id": "fixture-blocked-fan",
+        "source_mode": "manual",
+        "action": "OFF"
+      },
+      "payload_utf8_bytes": 119
+    },
+    {
+      "id": "ack-fixture-blocked-fan",
+      "shape": "target",
+      "topic": "D:A02/status",
+      "qos": 0,
+      "retain": false,
+      "payload": {
+        "device_id": "ESP32_SMOKE_N09_A02",
+        "cmd": "cmd_fan",
+        "result": "REJECTED_SAFETY_LOCK",
+        "detail": "PPM_ABOVE_THRESHOLD",
+        "fan": "ON",
+        "buzzer": "ON",
+        "mode": "AUTO",
+        "fsm_state": "ALARM",
+        "schema_ver": 2,
+        "cmd_id": "fixture-blocked-fan",
+        "source_mode": "manual",
+        "applied_state": {
+          "fan": "ON",
+          "buzzer": "ON",
+          "mode": "AUTO",
+          "fsm_state": "ALARM"
+        }
+      },
+      "payload_utf8_bytes": 319
+    },
+    {
+      "id": "fixture-bad-fan",
+      "shape": "target",
+      "topic": "D:A02/cmd/fan",
+      "qos": 1,
+      "retain": false,
+      "payload": {
+        "schema_ver": 2,
+        "device_id": "ESP32_SMOKE_N09_A02",
+        "cmd_id": "fixture-bad-fan",
+        "source_mode": "manual",
+        "action": 17
+      },
+      "payload_utf8_bytes": 112
+    },
+    {
+      "id": "ack-fixture-bad-fan",
+      "shape": "target",
+      "topic": "D:A02/status",
+      "qos": 0,
+      "retain": false,
+      "payload": {
+        "device_id": "ESP32_SMOKE_N09_A02",
+        "cmd": "cmd_fan",
+        "result": "REJECTED_BAD_PAYLOAD",
+        "detail": "INVALID_FIELDS",
+        "fan": "OFF",
+        "buzzer": "OFF",
+        "mode": "AUTO",
+        "fsm_state": "SAFE",
+        "schema_ver": 2,
+        "cmd_id": "fixture-bad-fan",
+        "source_mode": "manual",
+        "applied_state": {
+          "fan": "OFF",
+          "buzzer": "OFF",
+          "mode": "AUTO",
+          "fsm_state": "SAFE"
+        }
+      },
+      "payload_utf8_bytes": 312
+    },
+    {
+      "id": "fixture-unknown-fan",
+      "shape": "target",
+      "topic": "D:A02/cmd/fan",
+      "qos": 1,
+      "retain": false,
+      "payload": {
+        "schema_ver": 2,
+        "device_id": "ESP32_SMOKE_N09_A02",
+        "cmd_id": "fixture-unknown-fan",
+        "source_mode": "manual",
+        "action": "INVALID"
+      },
+      "payload_utf8_bytes": 123
+    },
+    {
+      "id": "ack-fixture-unknown-fan",
+      "shape": "target",
+      "topic": "D:A02/status",
+      "qos": 0,
+      "retain": false,
+      "payload": {
+        "device_id": "ESP32_SMOKE_N09_A02",
+        "cmd": "cmd_fan",
+        "result": "REJECTED_UNKNOWN_ACTION",
+        "detail": "UNKNOWN_ACTION",
+        "fan": "OFF",
+        "buzzer": "OFF",
+        "mode": "AUTO",
+        "fsm_state": "SAFE",
+        "schema_ver": 2,
+        "cmd_id": "fixture-unknown-fan",
+        "source_mode": "manual",
+        "applied_state": {
+          "fan": "OFF",
+          "buzzer": "OFF",
+          "mode": "AUTO",
+          "fsm_state": "SAFE"
+        }
+      },
+      "payload_utf8_bytes": 319
+    },
+    {
+      "id": "ack-wrong-id",
+      "shape": "target",
+      "topic": "D:A02/status",
+      "qos": 0,
+      "retain": false,
+      "payload": {
+        "device_id": "ESP32_SMOKE_N09_A02",
+        "cmd": "cmd_fan",
+        "result": "ACCEPTED",
+        "detail": "FAN_ON",
+        "fan": "ON",
+        "buzzer": "OFF",
+        "mode": "MANUAL",
+        "fsm_state": "SAFE",
+        "schema_ver": 2,
+        "cmd_id": "fixture-not-this-request",
+        "source_mode": "manual",
+        "applied_state": {
+          "fan": "ON",
+          "buzzer": "OFF",
+          "mode": "MANUAL",
+          "fsm_state": "SAFE"
+        }
+      },
+      "payload_utf8_bytes": 303
+    },
+    {
+      "id": "ack-trailing-id",
+      "shape": "target",
+      "topic": "D:A02/status",
+      "qos": 0,
+      "retain": false,
+      "payload": {
+        "device_id": "ESP32_SMOKE_N09_A02",
+        "cmd": "cmd_fan",
+        "result": "ACCEPTED",
+        "detail": "FAN_ON",
+        "fan": "ON",
+        "buzzer": "OFF",
+        "mode": "MANUAL",
+        "fsm_state": "SAFE",
+        "schema_ver": 2,
+        "cmd_id": "fixture-manual-fan-old",
+        "source_mode": "manual",
+        "applied_state": {
+          "fan": "ON",
+          "buzzer": "OFF",
+          "mode": "MANUAL",
+          "fsm_state": "SAFE"
+        }
+      },
+      "payload_utf8_bytes": 301
+    },
+    {
+      "id": "ack-wrong-device",
+      "shape": "target",
+      "topic": "D:A03/status",
+      "qos": 0,
+      "retain": false,
+      "payload": {
+        "device_id": "ESP32_SMOKE_N09_A03",
+        "cmd": "cmd_fan",
+        "result": "ACCEPTED",
+        "detail": "FAN_ON",
+        "fan": "ON",
+        "buzzer": "OFF",
+        "mode": "MANUAL",
+        "fsm_state": "SAFE",
+        "schema_ver": 2,
+        "cmd_id": "fixture-manual-fan",
+        "source_mode": "manual",
+        "applied_state": {
+          "fan": "ON",
+          "buzzer": "OFF",
+          "mode": "MANUAL",
+          "fsm_state": "SAFE"
+        }
+      },
+      "payload_utf8_bytes": 297
+    },
+    {
+      "id": "ack-wrong-kind",
+      "shape": "target",
+      "topic": "D:A02/status",
+      "qos": 0,
+      "retain": false,
+      "payload": {
+        "device_id": "ESP32_SMOKE_N09_A02",
+        "cmd": "cmd_mode",
+        "result": "ACCEPTED",
+        "detail": "FAN_ON",
+        "fan": "ON",
+        "buzzer": "OFF",
+        "mode": "MANUAL",
+        "fsm_state": "SAFE",
+        "schema_ver": 2,
+        "cmd_id": "fixture-manual-fan",
+        "source_mode": "manual",
+        "applied_state": {
+          "fan": "ON",
+          "buzzer": "OFF",
+          "mode": "MANUAL",
+          "fsm_state": "SAFE"
+        }
+      },
+      "payload_utf8_bytes": 298
+    },
+    {
+      "id": "birth-shared-A01",
+      "shape": "legacy",
+      "topic": "L/lwt",
+      "qos": 0,
+      "retain": true,
+      "payload": {
+        "device_id": "ESP32_SMOKE_N09_A01",
+        "status": "online"
+      },
+      "payload_utf8_bytes": 53
+    },
+    {
+      "id": "birth-shared-A02",
+      "shape": "legacy",
+      "topic": "L/lwt",
+      "qos": 0,
+      "retain": true,
+      "payload": {
+        "device_id": "ESP32_SMOKE_N09_A02",
+        "status": "online"
+      },
+      "payload_utf8_bytes": 53
+    },
+    {
+      "id": "birth-shared-A03",
+      "shape": "legacy",
+      "topic": "L/lwt",
+      "qos": 0,
+      "retain": true,
+      "payload": {
+        "device_id": "ESP32_SMOKE_N09_A03",
+        "status": "online"
+      },
+      "payload_utf8_bytes": 53
+    },
+    {
+      "id": "budget-exact",
+      "shape": "target",
+      "topic": "G/offline_fixture/tttttttttttttttttttttttttttttttttttttttt",
+      "qos": 1,
+      "retain": false,
+      "payload": {
+        "schema_ver": 2,
+        "label": "mẫu",
+        "note": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"
+      },
+      "payload_utf8_bytes": 432
+    },
+    {
+      "id": "budget-payload-plus-one",
+      "shape": "oversize_candidate",
+      "topic": "G/offline_fixture/tttttttttttttttttttttttttttttttttttttttt",
+      "qos": 1,
+      "retain": false,
+      "payload": {
+        "schema_ver": 2,
+        "label": "mẫu",
+        "note": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxy"
+      },
+      "payload_utf8_bytes": 433
+    },
+    {
+      "id": "budget-topic-plus-one",
+      "shape": "oversize_topic",
+      "topic": "G/offline_fixture/ttttttttttttttttttttttttttttttttttttttttz",
+      "qos": 1,
+      "retain": false,
+      "payload": {
+        "schema_ver": 2,
+        "label": "mẫu",
+        "note": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"
+      },
+      "payload_utf8_bytes": 432
+    },
+    {
+      "id": "auth-ack-locked-night",
+      "shape": "firmware_golden",
+      "topic": "D:A01/status",
+      "qos": 0,
+      "retain": false,
+      "payload": {
+        "device_id": "ESP32_SMOKE_N09_A01",
+        "cmd": "system",
+        "result": "ACCEPTED",
+        "detail": "AUTH_PASS",
+        "fan": "OFF",
+        "buzzer": "OFF",
+        "mode": "AUTO",
+        "fsm_state": "SAFE",
+        "schema_ver": 2,
+        "source_mode": "auto",
+        "applied_state": {
+          "fan": "OFF",
+          "buzzer": "OFF",
+          "mode": "AUTO",
+          "fsm_state": "SAFE",
+          "schedule": "NIGHT",
+          "alarm_th": 350,
+          "safe_th": 262.5
+        }
+      },
+      "wire_utf8": "{\"device_id\":\"ESP32_SMOKE_N09_A01\",\"cmd\":\"system\",\"result\":\"ACCEPTED\",\"detail\":\"AUTH_PASS\",\"fan\":\"OFF\",\"buzzer\":\"OFF\",\"mode\":\"AUTO\",\"fsm_state\":\"SAFE\",\"schema_ver\":2,\"source_mode\":\"auto\",\"applied_state\":{\"fan\":\"OFF\",\"buzzer\":\"OFF\",\"mode\":\"AUTO\",\"fsm_state\":\"SAFE\",\"schedule\":\"NIGHT\",\"alarm_th\":350,\"safe_th\":262.5}}",
+      "wire_utf8_bytes": 315,
+      "payload_utf8_bytes": 315
+    },
+    {
+      "id": "telemetry-locked-night",
+      "shape": "firmware_golden",
+      "topic": "D:A01/telemetry",
+      "qos": 0,
+      "retain": false,
+      "payload": {
+        "device_id": "ESP32_SMOKE_N09_A01",
+        "uptime_s": 34,
+        "mq2_ppm": 190.5,
+        "mq2_valid": true,
+        "temp": 26.5,
+        "hum": 55.5,
+        "dht_valid": true,
+        "fan": "OFF",
+        "buzzer": "OFF",
+        "buzzer_muted": false,
+        "mode": "AUTO",
+        "fsm_state": "SAFE",
+        "alarm_th": 350,
+        "safe_th": 262.5
+      },
+      "wire_utf8": "{\"device_id\":\"ESP32_SMOKE_N09_A01\",\"uptime_s\":34,\"mq2_ppm\":190.5,\"mq2_valid\":true,\"temp\":26.5,\"hum\":55.5,\"dht_valid\":true,\"fan\":\"OFF\",\"buzzer\":\"OFF\",\"buzzer_muted\":false,\"mode\":\"AUTO\",\"fsm_state\":\"SAFE\",\"alarm_th\":350.0,\"safe_th\":262.5}",
+      "wire_utf8_bytes": 236,
+      "payload_utf8_bytes": 234
     }
   ],
   "scenarios": [
@@ -1437,7 +2099,217 @@
         "accept_oversize": false,
         "split_without_losing_identity": true
       }
+    },
+    {
+      "id": "auto-fan-no-manual-latch",
+      "phase": "2",
+      "inputs": [
+        "rule1-telemetry",
+        "fixture-rule1-fan",
+        "ack-fixture-rule1-fan"
+      ],
+      "expected": {
+        "fan": "ON",
+        "mode": "AUTO",
+        "source_mode": "auto"
+      }
+    },
+    {
+      "id": "a01-status-additive",
+      "phase": "2",
+      "inputs": [
+        "fixture-rule1-fan",
+        "ack-fixture-rule1-fan-v1",
+        "ack-fixture-rule1-fan",
+        "fixture-rule1-local",
+        "ack-fixture-rule1-local-v1",
+        "ack-fixture-rule1-local",
+        "fixture-DAY-A01",
+        "ack-fixture-DAY-A01-v1",
+        "ack-fixture-DAY-A01",
+        "fixture-manual-mode",
+        "ack-fixture-manual-mode-v1",
+        "ack-fixture-manual-mode"
+      ],
+      "expected": {
+        "v1_prefix": "L/status",
+        "v2_prefix": "D:A01/status",
+        "identical_snapshots": true
+      }
+    },
+    {
+      "id": "rejected-command-results",
+      "phase": "2",
+      "inputs": [
+        "fixture-blocked-fan",
+        "ack-fixture-blocked-fan",
+        "fixture-bad-fan",
+        "ack-fixture-bad-fan",
+        "fixture-unknown-fan",
+        "ack-fixture-unknown-fan"
+      ],
+      "expected": {
+        "terminals": [
+          "REJECTED_SAFETY_LOCK",
+          "REJECTED_BAD_PAYLOAD",
+          "REJECTED_UNKNOWN_ACTION"
+        ],
+        "successes": 0
+      }
+    },
+    {
+      "id": "pending-correlation",
+      "phase": "2",
+      "inputs": [
+        "fixture-manual-fan",
+        "ack-wrong-id",
+        "ack-trailing-id",
+        "ack-wrong-device",
+        "ack-wrong-kind",
+        "ack-fixture-manual-fan"
+      ],
+      "expected": {
+        "deadline_ms": 2000,
+        "ignore_first": 4,
+        "match_ms": 1999,
+        "terminal": "applied"
+      }
+    },
+    {
+      "id": "late-timeout",
+      "phase": "2",
+      "inputs": [
+        "fixture-rule1-fan",
+        "ack-fixture-rule1-fan",
+        "ack-legacy-uncorrelated"
+      ],
+      "expected": {
+        "deadline_ms": 2000,
+        "late_ms": 2001,
+        "without_ack": "unconfirmed",
+        "late_ack": "unconfirmed"
+      }
+    },
+    {
+      "id": "legacy-presence-exact",
+      "phase": "2",
+      "inputs": [
+        "lwt-shared-A01",
+        "birth-shared-A01",
+        "lwt-shared-A02",
+        "birth-shared-A02",
+        "lwt-shared-A03",
+        "birth-shared-A03"
+      ],
+      "expected": {
+        "will_qos": 1,
+        "birth_qos": 0,
+        "shared_retained_slots": 1
+      }
+    },
+    {
+      "id": "application-byte-boundary",
+      "phase": "2",
+      "inputs": [
+        "budget-exact",
+        "budget-payload-plus-one",
+        "budget-topic-plus-one"
+      ],
+      "expected": {
+        "payload_bytes": [
+          432,
+          433,
+          432
+        ],
+        "topic_bytes": [
+          72,
+          72,
+          73
+        ],
+        "qos1_wire_bytes": [
+          511,
+          512,
+          512
+        ],
+        "admitted": [
+          true,
+          false,
+          false
+        ],
+        "note": "Offline inert envelope, not a production route. One limit at a time fails even if the physical frame fits."
+      }
+    },
+    {
+      "id": "night-reconnect-auth",
+      "phase": "2",
+      "inputs": [
+        "fixture-NIGHT-A01",
+        "ack-fixture-NIGHT-A01",
+        "lwt-shared-A01",
+        "birth-shared-A01",
+        "auth-A01-pass",
+        "auth-ack-locked-night",
+        "telemetry-locked-night",
+        "fixture-NIGHT-A01",
+        "ack-fixture-NIGHT-A01"
+      ],
+      "expected": {
+        "same_boot": true,
+        "auth_default_alarm": 400,
+        "schedule": "NIGHT",
+        "alarm_th": 350,
+        "safe_th": 262.5,
+        "replay": "original-ACK",
+        "session_material_in_ACK": false
+      }
+    },
+    {
+      "id": "auth-under-backpressure",
+      "phase": "2",
+      "inputs": [
+        "fixture-NIGHT-A01",
+        "ack-fixture-NIGHT-A01",
+        "auth-A01-pass",
+        "auth-ack-locked-night",
+        "telemetry-locked-night"
+      ],
+      "expected": {
+        "control_capacity": {
+          "commands": 4,
+          "reply_credits": 6
+        },
+        "saturated_cases": [
+          {
+            "queued_commands": 4,
+            "ready_replies": 2,
+            "reserved_replies": 4
+          },
+          {
+            "queued_commands": 0,
+            "ready_replies": 6,
+            "reserved_replies": 0
+          }
+        ],
+        "auth_uses_generic_credit": false,
+        "generation_policy": "latest-wins",
+        "route_attempts": [
+          {
+            "legacy_ok": true,
+            "scoped_ok": false,
+            "ack_pending": true
+          },
+          {
+            "legacy_ok": true,
+            "scoped_ok": true,
+            "ack_pending": false
+          }
+        ],
+        "schedule": "NIGHT",
+        "alarm_th": 350,
+        "safe_th": 262.5,
+        "note": "Offline contract expectations only. All reply credits can be occupied while four commands await execution; four queued commands plus six physically ready replies is not a reachable state. A partial QoS 0 write may repeat a route; local success is not a remote delivery acknowledgment."
+      }
     }
   ],
-  "route_note": "shape=legacy reproduces the field layout, not live values or firmware formatting; target=proposed future contract (including additive extensions on A01 V1), oversize_candidate=must not publish. The fixture harness checks data only; later firmware/flow/web behavioral tests must consume these scenarios independently."
+  "route_note": "shape=legacy reproduces the field layout, not live values or firmware formatting; target=proposed future contract (including additive extensions on A01 V1), oversize_candidate=must not publish. The fixture harness checks data only; later firmware/flow/web behavioral tests must consume these scenarios independently. oversize_topic is rejected independently of payload length. Pending and timeout expectations are a synthetic receiver model, not a Web or Node-RED implementation. accepted byte budget is size admission only, not route authorization. firmware_golden marks selected current wire examples with an exact wire_utf8 string and wire_utf8_bytes; payload_utf8_bytes remains the compact JSON.stringify size. Proposed records[]/device LWT/SENSOR_FAULT and unrelated target rows do not describe current firmware output."
 }

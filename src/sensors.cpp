@@ -15,13 +15,17 @@ static float getRsFromVoltage(float v_out, float vcc, float rl) {
   return rl * (vcc - v_out) / v_out;
 }
 
-static float readAverageRs(int numSamples, int delayUs, const SensorConfig& config) {
+static float readAverageRs(int numSamples, int delayUs, const SensorConfig& config, bool& adcValid) {
+  adcValid = true;
   long sum = 0;
   for (int i = 0; i < numSamples; i++) {
-    sum += analogRead(PIN_MQ2);
+    const int adc = analogRead(PIN_MQ2);
+    if (!mq2AdcIsValid(adc)) adcValid = false;
+    sum += adc;
     if (delayUs > 1000) delay(delayUs / 1000);
     else delayMicroseconds(delayUs);
   }
+  if (!adcValid) return NAN; // A single rail must not disappear inside the average.
   const float avgADC = (float)sum / (float)numSamples;
   const float v_out = (avgADC / 4095.0f) * config.vccSensor;
   return getRsFromVoltage(v_out, config.vccSensor, config.rlKOhm);
@@ -56,12 +60,17 @@ void calibrateMQ2(SensorConfig& config, float& r0Out) {
   Serial.println(F("==================================================\r\n"));
 }
 
-float readMQ2PPM(const SensorConfig& config, float r0) {
-  const float rs = readAverageRs(ADC_SAMPLES, 200, config);
+Mq2Sample readMQ2Sample(const SensorConfig& config, float r0) {
+  bool adcValid;
+  const float rs = readAverageRs(ADC_SAMPLES, 200, config, adcValid);
+  if (!adcValid || !isfinite(rs) || rs <= 0.0f || !isfinite(r0) || r0 <= 0.0f) {
+    return { NAN, adcValid };
+  }
   float ratio = rs / r0;
+  if (!isfinite(ratio)) return { NAN, adcValid };
   if (ratio <= 0.001f) ratio = 0.001f;
   const float ppm = config.curveA * pow(ratio, config.curveB);
-  return (ppm < 0.0f) ? 0.0f : ppm;
+  return { validPpm(ppm) ? ppm : NAN, adcValid };
 }
 
 bool readDHT(float& tempOut, float& humOut) {

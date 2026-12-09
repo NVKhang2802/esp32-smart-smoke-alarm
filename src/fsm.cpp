@@ -2,7 +2,8 @@
 
 static bool s_on = false;
 static uint32_t s_freq = 0;
-static uint32_t s_testEnd = 0;
+static uint32_t s_testStart = 0;
+static bool s_testing = false;
 static bool s_curFan = false;
 
 // Arduino-ESP32 3+ addresses attached pins; older cores address LEDC channels.
@@ -38,26 +39,27 @@ void fanApply(bool on) {
 }
 
 void buzzerTest(uint32_t now) {
-  s_testEnd = now + 500;
+  s_testStart = now;
+  s_testing = true;
+}
+
+bool buzzerTestActive(uint32_t now) {
+  return s_testing && now - s_testStart < 500U;
 }
 
 void buzzerTick(BuzzerMode mode, uint32_t now) {
   BuzzerCmd c = buzzerPattern(mode, now);
-  if (s_testEnd) {
-    if ((int32_t)(now - s_testEnd) < 0) {
-      c = { true, BUZZER_TONE_TEST_HZ };
-    } else {
-      s_testEnd = 0;
-    }
-  }
+  // A newly active alarm/evacuation preempts the diagnostic tone.
+  if (mode == BUZZ_ALARM || !buzzerTestActive(now)) s_testing = false;
+  if (s_testing) c = { true, BUZZER_TONE_TEST_HZ };
 
   if (c.on == s_on && (!c.on || c.freqHz == s_freq)) return; // chi ghi khi doi trang thai
   s_on = c.on;
   s_freq = c.freqHz;
 
   if (c.on) {
+    // esp32-hal-ledc.c: ledcWriteTone selects 10-bit duty, 511 (2.0.17) or 512 (4.0.0).
     buzzerWriteTone(c.freqHz);
-    buzzerWriteDuty(BUZZER_DUTY_50PCT);
   } else {
     buzzerWriteDuty(BUZZER_DUTY_OFF);
     buzzerWriteTone(0);
