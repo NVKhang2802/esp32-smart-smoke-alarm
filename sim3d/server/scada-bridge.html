@@ -1,0 +1,40 @@
+<!doctype html>
+<html lang="vi"><head><meta charset="utf-8"><title>SCADA thật · Digital Twin</title>
+<style>html,body,iframe{width:100%;height:100%;border:0;margin:0;display:block}</style></head>
+<body><iframe title="Web SCADA thật qua broker mô phỏng" id="scada"></iframe>
+<script>
+'use strict';
+const frame=document.getElementById('scada');
+frame.addEventListener('load',()=>{
+  const win=frame.contentWindow;
+  if(typeof win.initMqttClient!=='function')return;
+  let now=Date.now(), client=null, serial=0;
+  const callbacks=new Map();
+  win.Date.now=()=>now;
+  const ws=new WebSocket((location.protocol==='https:'?'wss://':'ws://')+location.host+'/ws/mqtt');
+  const send=msg=>ws.send(JSON.stringify(msg));
+  function connected(){
+    if(client)return;
+    const handlers=new Map();
+    const c={connected:true,on(event,fn){if(!handlers.has(event))handlers.set(event,[]);handlers.get(event).push(fn);return c;},
+      emit(event,...args){for(const fn of handlers.get(event)||[])fn(...args);},
+      subscribe(topic,opts){send({op:'subscribe',topic,qos:opts.qos});},
+      publish(topic,wire,opts,cb){const id=++serial;if(cb)callbacks.set(id,cb);send({op:'publish',id,topic,wire,qos:opts.qos,retain:opts.retain});}};
+    if(win.initMqttClient({connect:()=>c})){client=c;c.emit('connect');}
+  }
+  function offline(){for(const cb of callbacks.values())cb(new Error('offline'));callbacks.clear();
+    if(client){client.connected=false;client.emit('close');client=null;}}
+  ws.onclose=offline;ws.onerror=offline;
+  ws.onmessage=e=>{
+    const p=JSON.parse(e.data);
+    if(Number.isFinite(p.nowMs))now=p.nowMs;
+    if(p.type==='connect')connected();
+    else if(p.type==='close')offline();
+    else if(p.type==='message'&&client)client.emit('message',p.topic,p.wire,{qos:p.qos,retain:p.retain,dup:false});
+    else if((p.type==='puback'||p.type==='error')&&callbacks.has(p.id)){
+      const cb=callbacks.get(p.id);callbacks.delete(p.id);cb(p.type==='puback'?null:new Error('publish rejected'));}
+  };
+  window.addEventListener('pagehide',()=>ws.close(),{once:true});
+});
+frame.src='/web/index.html';
+</script></body></html>
