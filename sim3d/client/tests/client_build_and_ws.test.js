@@ -206,3 +206,110 @@ test('3D2-03 | production client, same-origin WS command IDs, real snapshots, nu
   await until(() => latestSocket !== first && ready(), 'Client must reconnect and receive a fresh snapshot');
   assert.equal((await command('getSnapshot')).physics.people.some(p => p.id === 'ui-person'), true);
 });
+
+test('3D3-04 | floor bounds, room seams, selection and wire commands use the host contract', async () => {
+  const h = await import('../src/scene/interaction.ts');
+  assert.deepEqual(h.clampFloorPoint(-40, 8), { x: -8.65, z: 2.65 });
+  assert.deepEqual(h.clampFloorPoint(40, -8), { x: 8.65, z: -2.65 });
+  assert.deepEqual([-3.01, -3, 2.99, 3].map(h.roomIdFromX), ['P302', 'P303', 'P303', 'P304']);
+  assert.deepEqual(h.buildPlaceFire(-9, 1), { op: 'addFire', payload: { roomId: 'P302', x: -8.65, z: 1 } });
+  assert.deepEqual(h.buildPlacePerson(3, 1), { op: 'addPerson', payload: { roomId: 'P304', x: 3, z: 1 } });
+  for (const [kind, op] of [['fire', 'moveFire'], ['person', 'movePerson']]) {
+    assert.deepEqual(h.buildMoveEntity(kind, 'cross', 9, -1), { op, payload: { objectId: 'cross', x: 8.65, z: -1 } });
+  }
+  for (const [heat, smoke, wantH, wantS] of [[55, 700, 55, 700], [180, 1500, 150, 1200], [-3, -5, 0, 0], [0, 0, 0, 0]]) {
+    assert.deepEqual(h.buildUpdateFire('f', heat, smoke), { op: 'updateFire', payload: { objectId: 'f', heat: wantH, smoke: wantS } });
+  }
+  for (const sensor of ['mq2', 'dht']) for (const cut of [false, true]) {
+    assert.deepEqual(h.buildWireToggle(A01, sensor, cut), { op: 'setWireCut', payload: { deviceId: A01, sensor, cut: !cut } });
+  }
+  const selection = { kind: 'fire', id: 'f' }, person = { kind: 'person', id: 'p' };
+  const snapshot = { physics: { fires: [{ id: 'f' }], people: [{ id: 'p' }] } };
+  assert.deepEqual(h.reconcileSelection(selection, snapshot), selection);
+  assert.deepEqual(h.reconcileSelection(person, snapshot), person);
+  snapshot.physics.fires = [];
+  assert.equal(h.reconcileSelection(selection, snapshot), null);
+  assert.equal(h.reconcileSelection(person, null), null);
+});
+
+test('3D3-05 | audible source comes only from live, running, unmuted LEDC oracles', async () => {
+  const { selectBuzzerTone } = await import('../src/audio/buzzerAudio.ts');
+  const station = (deviceId, hz, buzzer = true, muted = false) => ({ deviceId, oracle: { hz, buzzer, muted } });
+  const snap = (...stations) => ({ paused: false, stations });
+  const silent = { active: false, hz: 0, sourceIds: [] };
+  const one = snap(station('A', 410));
+  for (const [s, connected] of [[null, true], [one, false], [{ ...one, paused: true }, true],
+    [snap(), true], [snap(station('A', 440, false)), true], [snap(station('A', 440, true, true)), true],
+    ...[0, -2, Infinity, NaN].map(hz => [snap(station('A', hz)), true])]) {
+    assert.deepEqual(selectBuzzerTone(s, connected), silent);
+  }
+  assert.deepEqual(selectBuzzerTone(snap(station('A', 0, true, true), station('B', 880), station('C', 0)), true),
+    { active: true, hz: 880, sourceIds: ['B'] });
+  assert.deepEqual(selectBuzzerTone(snap(station('A', 330), station('B', 950, true, true), station('C', 660)), true),
+    { active: true, hz: 660, sourceIds: ['A', 'C'] });
+});
+
+test('3D3-06 | real loopback WS: cross-room releases, fire deletion, recovery and six wire pairs', async () => {
+  const { createSimClient } = await import('../src/net/simClient.ts');
+  const { formatReading } = await import('../src/types/sim.ts');
+  const h = await import('../src/scene/interaction.ts');
+  // A separate, paused world makes the cadence and initial wiring independent of 3D2-03.
+  const server = await createServer({ host: '127.0.0.1', port: 0, paused: true });
+  const url = new URL('/ws/sim', server.url); url.protocol = 'ws:';
+  const client = createSimClient({ url: url.href });
+  client.start();
+  try {
+    await until(() => client.getState().snapshot?.stations.length === 3, 'Waiting for three real firmware projections');
+    const cmd = (op, p = {}) => client.sendCommand(op, p);
+    const send = ({ op, payload }) => cmd(op, payload);
+    let s = await send(h.buildPlaceFire(-6.1, 0.5));
+    assert.equal(s.physics.fires.length, 1);
+    const [fire] = s.physics.fires;
+    assert.deepEqual([fire.roomId, fire.x, fire.z], ['P302', -6.1, 0.5]);
+    s = await send(h.buildMoveEntity('fire', fire.id, 6.2, -0.7));
+    const source = () => s.physics.fires.find(f => f.id === fire.id);
+    assert.deepEqual([source().roomId, source().x, source().z], ['P304', 6.2, -0.7]);
+    s = await send(h.buildUpdateFire(fire.id, 72, 640));
+    assert.deepEqual([source().heat, source().smoke], [72, 640]);
+    s = await send(h.buildUpdateFire(fire.id, 0, 0));
+    assert.equal(source(), undefined);
+    s = await send(h.buildPlacePerson(-5.7, 0.1));
+    const [person] = s.physics.people;
+    assert.deepEqual([person.roomId, person.x, person.z], ['P302', -5.7, 0.1]);
+    s = await send(h.buildMoveEntity('person', person.id, 0.8, 1));
+    const moved = s.physics.people.find(p => p.id === person.id);
+    assert.deepEqual([moved.roomId, moved.x, moved.z, moved.homeX, moved.homeZ, moved.state], ['P303', 0.8, 1, 0.8, 1, 'present']);
+    for (const mode of ['manual', 'auto_return']) assert.equal((await cmd('setPersonRecoveryMode', { mode })).physics.personRecoveryMode, mode);
+    s = await cmd('deletePerson', { objectId: person.id });
+    assert.ok(!s.physics.people.some(p => p.id === person.id));
+    const ids = s.stations.map(st => st.deviceId);
+    assert.deepEqual(ids.map(x => x.split('_').at(-1)).sort(), ['A01', 'A02', 'A03']);
+    // Advance simulated time, not the wall clock: MQ-2 samples every 2 s, DHT every 5 s.
+    // Bounded observation windows span fault/recovery hysteresis; they are not latency claims.
+    s = await cmd('advance', { ms: 20000 });
+    const room = id => s.physics.rooms.find(r => r.deviceId === id);
+    const oracle = id => s.stations.find(st => st.deviceId === id).oracle;
+    for (const sensor of ['mq2', 'dht']) {
+      const fields = sensor === 'mq2' ? ['ppm'] : ['temp', 'hum'];
+      const validity = sensor === 'mq2' ? 'mqValid' : 'dhtValid';
+      for (const id of ids) {
+        assert.equal(room(id).wires[sensor], false);
+        assert.equal(oracle(id)[validity], true);
+        s = await send(h.buildWireToggle(id, sensor, room(id).wires[sensor]));
+        assert.equal(room(id).wires[sensor], true);
+      }
+      s = await cmd('advance', { ms: 20000 });
+      for (const id of ids) {
+        assert.equal(oracle(id)[validity], false, id + '/' + sensor);
+        for (const key of fields) { assert.equal(oracle(id)[key], null); assert.equal(formatReading(oracle(id)[key]), 'N/A'); }
+        s = await send(h.buildWireToggle(id, sensor, room(id).wires[sensor]));
+        assert.equal(room(id).wires[sensor], false);
+      }
+      s = await cmd('advance', { ms: 20000 });
+      for (const id of ids) {
+        assert.equal(oracle(id)[validity], true, id + '/' + sensor);
+        for (const key of fields) assert.ok(Number.isFinite(oracle(id)[key]), id + '/' + key);
+      }
+    }
+  } finally { client.stop(); await server.close(); }
+});

@@ -1,5 +1,5 @@
 import { useMemo, useRef } from 'react'
-import { useFrame, useThree } from '@react-three/fiber'
+import { useFrame, useThree, type ThreeEvent } from '@react-three/fiber'
 import { Group, ShaderMaterial } from 'three'
 import type { SimFire } from '../types/sim'
 
@@ -30,7 +30,14 @@ const seeds = new Float32Array(Array.from({length:CAP},(_,i)=>[
   ((i*7+3)%CAP)/CAP,((i*17+5)%CAP)/CAP,(i*13%CAP)/CAP,
 ]).flat())
 
-export function FireEntity({fire,motion,speed}: {fire:SimFire;motion:boolean;speed:number}) {
+export type PickProps = {
+  selected: boolean
+  previewPos: {x:number;z:number} | null
+  onStartDrag?: (e: ThreeEvent<PointerEvent>, anchor: {x:number;z:number}) => void
+}
+export function FireEntity({fire,motion,speed,selected,previewPos,onStartDrag}: PickProps & {
+  fire:SimFire;motion:boolean;speed:number
+}) {
   const flame=useRef<Group>(null), smoke=useRef<ShaderMaterial>(null), elapsed=useRef(0)
   const {size,gl}=useThree()
   const uniforms=useMemo(()=>({uTime:{value:0},uPower:{value:0},uPixels:{value:800}}),[])
@@ -49,7 +56,15 @@ export function FireEntity({fire,motion,speed}: {fire:SimFire;motion:boolean;spe
       uniforms.uTime.value=t;uniforms.uPower.value=s;uniforms.uPixels.value=size.height*gl.getPixelRatio()
     }
   })
-  return <group position={[fire.x,0,fire.z]}>
+  return <group position={[previewPos?.x ?? fire.x,0,previewPos?.z ?? fire.z]}>
+    {onStartDrag && <mesh name={'pick-fire '+fire.id} position={[0,0.62,0]}
+      onPointerDown={e=>onStartDrag(e,fire)}>
+      <cylinderGeometry args={[0.42,0.52,1.24,12]}/>
+      <meshBasicMaterial transparent opacity={0} colorWrite={false} depthWrite={false}/>
+    </mesh>}
+    {selected && <mesh position={[0,0.055,0]} rotation={[-Math.PI/2,0,0]}>
+      <ringGeometry args={[0.53,0.61,48]}/><meshBasicMaterial color="#ffd486" toneMapped={false}/>
+    </mesh>}
     {h>0 && <group ref={flame}>
       <mesh position={[0,0.47,0]} rotation={[0,0,-0.07]}>
         <coneGeometry args={[0.48,0.94,7]}/><meshBasicMaterial color="#ff6a28" toneMapped={false}/>

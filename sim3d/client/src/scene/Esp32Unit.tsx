@@ -1,6 +1,7 @@
-import { memo, useEffect, useMemo, useRef } from 'react'
+import { memo, useEffect, useMemo, useRef, useState } from 'react'
 import { useFrame } from '@react-three/fiber'
 import { CanvasTexture, Group, Mesh, MeshBasicMaterial, SRGBColorSpace } from 'three'
+import type { ToolMode } from './interaction'
 import type { SimPhysicsRoom, SimStation } from '../types/sim'
 
 const colors: Record<string,string> = {
@@ -17,9 +18,22 @@ function Disc({p,r,c}: {p:V;r:number;c:string}) {
   return <mesh position={p} rotation={[Math.PI/2,0,0]}>
     <cylinderGeometry args={[r,r,0.065,14]}/><meshStandardMaterial color={c} roughness={0.53}/></mesh>
 }
-function Wire({x1,x2,y,cut,c}: {x1:number;x2:number;y:number;cut:boolean;c:string}) {
+function Wire({x1,x2,y,cut,c,tag,canToggle,onToggle}: {
+  x1:number;x2:number;y:number;cut:boolean;c:string;tag:string;canToggle:boolean;onToggle:()=>void
+}) {
+  const [hover,setHover]=useState(false)
+  useEffect(()=>{if(!canToggle)setHover(false)},[canToggle])
   const midpoint=(x1+x2)/2
   return <group>
+    {canToggle && <mesh name={'wire '+tag} position={[midpoint,y,0.16]}
+      onPointerOver={e=>{e.stopPropagation();setHover(true)}}
+      onPointerOut={()=>setHover(false)}
+      onPointerDown={e=>{if(e.button===0)e.stopPropagation()}}
+      onClick={e=>{e.stopPropagation();if(e.button===0 && e.delta<=4)onToggle()}}>
+      <boxGeometry args={[Math.abs(x2-x1)+0.08,0.18,0.21]}/>
+      <meshBasicMaterial color={cut?'#ff806d':'#c6f469'} transparent opacity={hover?0.54:0.17}
+        depthWrite={false} toneMapped={false}/>
+    </mesh>}
     {cut ? <>{[x1,x2].map(v=><group key={v}>
       <Solid p={[(v+midpoint+(v<midpoint?-0.06:0.06))/2,y+(v<midpoint?-0.025:0.025),0.13]}
         s={[Math.abs(midpoint-v)-0.06,0.029,0.030]} c={c}/>
@@ -54,8 +68,9 @@ const Hud = memo(function Hud({id,state,phase,ppm,temp,muted,online}:{
     <spriteMaterial map={texture} transparent depthWrite={false} depthTest={false} toneMapped={false}/>
   </sprite>
 })
-export function Esp32Unit({room,station,phase,motion,speed,onPressButton}:{
+export function Esp32Unit({room,station,phase,motion,speed,tool,isDragging,onToggleWire,onPressButton}:{
   room:SimPhysicsRoom; station:SimStation|undefined; phase:string; motion:boolean; speed:number;
+  tool:ToolMode; isDragging:boolean; onToggleWire:(deviceId:string,sensor:'mq2'|'dht',cut:boolean)=>void
   onPressButton:(deviceId:string)=>void
 }) {
   const rotor=useRef<Group>(null), button=useRef<Mesh>(null), wave=useRef<Mesh>(null)
@@ -89,17 +104,21 @@ export function Esp32Unit({room,station,phase,motion,speed,onPressButton}:{
     {o?.muted===true && <Disc p={[0.19,0.25,0.212]} r={0.042} c="#48ee98"/>}
     <Disc p={[0.21,-0.06,0.191]} r={0.135} c="#31434a"/>
     <mesh ref={button} name={'pressButton '+room.deviceId} position={[0.21,-0.06,0.271]}
-      rotation={[Math.PI/2,0,0]} onClick={e=>{
+      rotation={[Math.PI/2,0,0]} onPointerDown={e=>{if(e.button===0)e.stopPropagation()}} onClick={e=>{
         e.stopPropagation()
-        if(!station || e.delta>4)return
+        if(!station || isDragging || e.button!==0 || e.delta>4)return
         pushed.current=0.16
         onPressButton(room.deviceId)
       }}>
       <cylinderGeometry args={[0.112,0.119,0.085,14]}/>
       <meshStandardMaterial color="#e1af5e" roughness={0.45}/>
     </mesh>
-    <Wire x1={-0.91} x2={-0.46} y={0.07} cut={room.wires.mq2} c="#e5a358"/>
-    <Wire x1={0.45} x2={0.89} y={-0.13} cut={room.wires.dht} c="#58b5b2"/>
+    <Wire x1={-0.91} x2={-0.46} y={0.07} cut={room.wires.mq2} c="#e5a358"
+      tag={room.deviceId+' MQ-2'} canToggle={!!station && tool==='cutter' && !isDragging}
+      onToggle={()=>onToggleWire(room.deviceId,'mq2',!room.wires.mq2)}/>
+    <Wire x1={0.45} x2={0.89} y={-0.13} cut={room.wires.dht} c="#58b5b2"
+      tag={room.deviceId+' DHT22'} canToggle={!!station && tool==='cutter' && !isDragging}
+      onToggle={()=>onToggleWire(room.deviceId,'dht',!room.wires.dht)}/>
     <Solid p={[-1.1,0.06,0.07]} s={[0.43,0.48,0.12]} c="#397f79"/>
     <Disc p={[-1.1,0.07,0.19]} r={0.18} c="#b9bfbb"/>
     {[-1,0,1].map(i=><Solid key={i} p={[-1.1+i*0.075,0.07,0.234]} s={[0.018,0.225,0.012]} c="#687d80"/>)}

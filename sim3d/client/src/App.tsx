@@ -1,7 +1,9 @@
-import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from 'react';
 import { Scene3D } from './scene/Scene3D';
 import { createSimClient } from './net/simClient';
-import { dayPeriod, formatReading, type SimPhysicsRoom, type SimStation } from './types/sim';
+import { buildMoveEntity, buildPlaceFire, buildPlacePerson, buildUpdateFire, buildWireToggle, reconcileSelection, type Selection, type ToolMode } from './scene/interaction';
+import { BuzzerAudioEngine, selectBuzzerTone } from './audio/buzzerAudio';
+import { dayPeriod, formatReading, type SimFire, type SimPhysicsRoom, type SimStation } from './types/sim';
 
 const client=createSimClient();
 const dateFmt = new Intl.DateTimeFormat('vi-VN',{day:'2-digit',month:'2-digit',year:'numeric',timeZone:'Asia/Ho_Chi_Minh'});
@@ -56,21 +58,127 @@ function StationCard({station:s,room,expanded,onToggle}:{station:SimStation;room
     <span className="station-id">{short} <span>·</span> {s.online?'ONLINE':'OFFLINE'}</span>
   </article>;
 }
+const tools: {mode:ToolMode; label:string; icon:Glyph; help:string}[] = [
+  {mode:'select',label:'Chọn / Kéo',icon:'axes',help:'Chọn lửa hoặc người để xem thuộc tính. Kéo rồi thả để chuyển vị trí, kể cả sang phòng khác.'},
+  {mode:'fire',label:'Thả Lửa',icon:'fire',help:'Nhấp vào điểm trên sàn để đặt lửa. Dùng Chọn / Kéo để chỉnh nhiệt và khói.'},
+  {mode:'person',label:'Thả Người',icon:'person',help:'Nhấp vào sàn để đặt một người. Vị trí và trạng thái sơ tán do host quyết định.'},
+  {mode:'cutter',label:'Kìm cắt dây',icon:'wire',help:'Nhấp dây MQ-2 hoặc DHT22 trên hộp ESP32 để cắt hoặc nối lại dây mô phỏng.'},
+];
+type Command = {op:string; payload:Record<string,unknown>};
+type Levels = Pick<SimFire,'heat'|'smoke'>;
+
+function FireSliders({fire,onUpdate}:{fire:SimFire;onUpdate:(cmd:Command)=>Promise<void>}) {
+  // Keep both levels in one draft. In-flight acknowledgements do not reset a newer edit.
+  const [draft,setDraft]=useState<Levels|null>(null);
+  const draftRef=useRef<Levels|null>(null), dirty=useRef(false), version=useRef(0);
+  const timer=useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+  useLayoutEffect(()=>()=>{
+    clearTimeout(timer.current); dirty.current=false; ++version.current;
+  },[]);
+  function flush() {
+    clearTimeout(timer.current);
+    if(!dirty.current || !draftRef.current) return;
+    dirty.current=false;
+    const rev=version.current, next=draftRef.current, current=client.getState();
+    if(!current.connected || !current.snapshot?.physics.fires.some(f=>f.id===fire.id)) return;
+    void onUpdate(buildUpdateFire(fire.id,next.heat,next.smoke)).finally(()=>{
+      if(version.current===rev) {draftRef.current=null; setDraft(null);}
+    });
+  }
+  function change(key:keyof Levels, value:number) {
+    const source=draftRef.current ?? client.getState().snapshot?.physics.fires.find(x=>x.id===fire.id);
+    if(!source || !Number.isFinite(value)) return;
+    const next={heat:source.heat,smoke:source.smoke,[key]:value};
+    draftRef.current=next; setDraft(next); dirty.current=true; ++version.current;
+    clearTimeout(timer.current); timer.current=setTimeout(flush,80);
+  }
+  return <div className="fire-sliders">
+    {(['heat','smoke'] as const).map((key,i)=><label key={key}>
+      <span>{i?'Khói':'Nhiệt'} <output>{(draft??fire)[key]}</output></span>
+      <input type="range" min="0" max={i?1200:150} value={(draft??fire)[key]}
+        onChange={e=>change(key,e.currentTarget.valueAsNumber)} onPointerUp={flush} onKeyUp={flush} onBlur={flush}/>
+    </label>)}
+    <small>Đưa cả Nhiệt và Khói về 0 sẽ tự tắt và xóa ngọn lửa.</small>
+  </div>;
+}
+function AudioControl() {
+  const {snapshot,connected}=useSyncExternalStore(client.subscribe,client.getState);
+  const tone=selectBuzzerTone(snapshot,connected);
+  const audio=useRef<BuzzerAudioEngine|null>(null), intent=useRef(false), generation=useRef(0);
+  const [enabled,setEnabled]=useState(false),[volume,setVolume]=useState(25),[err,setErr]=useState('');
+  useEffect(()=>{
+    const engine=new BuzzerAudioEngine(); audio.current=engine;
+    const sync=()=>{const s=client.getState();engine.update(selectBuzzerTone(s.snapshot,s.connected));};
+    const unsub=client.subscribe(sync); sync();
+    const hide=()=>{++generation.current; intent.current=false; setEnabled(false); void engine.setEnabled(false);};
+    window.addEventListener('pagehide',hide);
+    return ()=>{++generation.current; intent.current=false; window.removeEventListener('pagehide',hide); unsub(); engine.dispose(); audio.current=null;};
+  },[]);
+  useEffect(()=>{audio.current?.setVolume(volume);},[volume]);
+  async function toggle() {
+    const engine=audio.current;
+    if(!engine) return;
+    const next=!intent.current, rev=++generation.current;
+    intent.current=next; setErr(''); if(!next) setEnabled(false);
+    try {
+      await engine.setEnabled(next);
+      if(rev!==generation.current) return;
+      setEnabled(next);
+      const s=client.getState(); engine.update(selectBuzzerTone(s.snapshot,s.connected));
+    } catch {
+      if(rev===generation.current) {intent.current=false; setEnabled(false); setErr('Trình duyệt không bật được âm thanh.');}
+    }
+  }
+  return <div className="audio-control">
+    <button onClick={()=>void toggle()} aria-pressed={enabled}>Còi trình duyệt: {enabled?'Bật':'Tắt'}</button>
+    <span className="tone">{enabled&&volume>0&&tone.active?tone.hz+' Hz':'Im lặng'}</span>
+    <label>Âm lượng <input type="range" min="0" max="100" value={volume}
+      onChange={e=>setVolume(e.currentTarget.valueAsNumber)}/> <output>{volume}%</output></label>
+    <small>{err||'Web Audio mô phỏng tần số LEDC, không phải âm từ thiết bị thật.'}</small>
+  </div>;
+}
 export default function App() {
   const {snapshot:s,connected,error}=useSyncExternalStore(client.subscribe,client.getState);
   const [expanded,setExpanded]=useState('ESP32_SMOKE_N09_A01');
-  const [notice,setNotice]=useState(''),[busy,setBusy]=useState(false);
-  const inFlight=useRef(false);
-  useEffect(()=>{ client.start(); return ()=>client.stop(); },[]);
-  const ready=connected && s!==null;
-  const issue=useCallback(async(op:string,payload:Record<string,unknown>,label:string)=>{
-    if(inFlight.current || !client.getState().snapshot) return;
-    inFlight.current=true;setBusy(true);setNotice('Đang gửi: '+label);
-    try { await client.sendCommand(op,payload);setNotice('Host đã nhận: '+label); }
-    catch(e) {setNotice(e instanceof Error?e.message:'Không thể gửi lệnh.');}
-    finally {inFlight.current=false;setBusy(false);}
+  const [notice,setNotice]=useState(''),[pending,setPending]=useState(0);
+  const [tool,setTool]=useState<ToolMode>('select'),[selection,setSelection]=useState<Selection>(null);
+  const [personIdleRoam,setPersonIdleRoam]=useState(false);
+  const requestNo=useRef(0);
+  useEffect(()=>{
+    // Clear obsolete IDs even if a disconnect and the next snapshot are batched by React.
+    const reset=()=>{const v=client.getState(); setSelection(sel=>reconcileSelection(sel,v.connected?v.snapshot:null));};
+    const unsub=client.subscribe(reset); client.start(); return ()=>{unsub();client.stop();};
   },[]);
+  const ready=connected && s!==null, busy=pending>0;
+  const selected=reconcileSelection(selection,ready?s:null);
+  const fire=selected?.kind==='fire'?s?.physics.fires.find(f=>f.id===selected.id):undefined;
+  const person=selected?.kind==='person'?s?.physics.people.find(p=>p.id===selected.id):undefined;
+  const issue=useCallback(async(op:string,payload:Record<string,unknown>,label:string)=>{
+    const current=client.getState();
+    if(!current.connected || !current.snapshot) return;
+    const seq=++requestNo.current;
+    setPending(n=>n+1);setNotice('Đang gửi: '+label);
+    try { await client.sendCommand(op,payload);if(seq===requestNo.current) setNotice('Host đã nhận: '+label); }
+    catch(e) {if(seq===requestNo.current) setNotice(e instanceof Error?e.message:'Không thể gửi lệnh.');}
+    finally {setPending(n=>n-1);}
+  },[]);
+  const send=useCallback((c:Command,label:string)=>issue(c.op,c.payload,label),[issue]);
   const press=useCallback((id:string)=>{void issue('pressButton',{deviceId:id},'nút hộp '+id.split('_').at(-1));},[issue]);
+  const remove=useCallback(()=>{
+    const sel=reconcileSelection(selection,client.getState().snapshot);
+    if(sel) void issue(sel.kind==='fire'?'deleteFire':'deletePerson',{objectId:sel.id},'xóa '+sel.id);
+  },[selection,issue]);
+  useEffect(()=>{
+    function key(e:KeyboardEvent) {
+      if(e.repeat || e.isComposing || e.ctrlKey || e.metaKey || e.altKey || e.shiftKey ||
+        (e.target instanceof Element && e.target.closest('input,select,textarea,[contenteditable]:not([contenteditable=false])'))) return;
+      if(/^[1-4]$/.test(e.key)) {e.preventDefault();setTool(tools[Number(e.key)-1].mode);}
+      else if(e.key==='Escape') {e.preventDefault();setSelection(null);setTool('select');}
+      else if((e.key==='Delete'||e.key==='Backspace')&&selection) {e.preventDefault();remove();}
+    }
+    window.addEventListener('keydown',key);
+    return ()=>window.removeEventListener('keydown',key);
+  },[remove,selection]);
   const a01='ESP32_SMOKE_N09_A01';
   const first=s?.physics.rooms.find(r=>r.deviceId===a01);
   const actions: [Glyph,string,string,Record<string,unknown>][] = [
@@ -98,13 +206,46 @@ export default function App() {
       </div>
       <div className="workspace">
         <section className="view"><div className="section-head"><div><div className="eyebrow">TẦNG 03 <span>/</span> DIGITAL TWIN</div><h2>Không gian mô phỏng</h2></div><span className="mode"><Icon name="cube"/> 3D</span></div>
-          <div className="canvas-box"><Scene3D snapshot={s} connected={ready} onPressButton={press}/>
+          <div className="tool-dock">
+            <div className="tool-row" role="group" aria-label="Công cụ 3D">
+              {tools.map((t,i)=><button key={t.mode} aria-pressed={t.mode===tool} onClick={()=>setTool(t.mode)}>
+                <Icon name={t.icon}/>{t.label}<kbd>{i+1}</kbd></button>)}
+            </div>
+            <p>{tools.find(t=>t.mode===tool)?.help}</p>
+          </div>
+          <div className="canvas-box"><Scene3D snapshot={s} connected={ready} onPressButton={press}
+            tool={tool} selection={selected} personIdleRoam={personIdleRoam} onSelect={setSelection}
+            onPlaceFire={(x,z)=>void send(buildPlaceFire(x,z),'đặt lửa')}
+            onPlacePerson={(x,z)=>void send(buildPlacePerson(x,z),'đặt người')}
+            onCommitMove={(kind,id,x,z)=>void send(buildMoveEntity(kind,id,x,z),'chuyển '+id)}
+            onToggleWire={(id,sensor,nextCut)=>{
+              const room=client.getState().snapshot?.physics.rooms.find(r=>r.deviceId===id);
+              if(room && room.wires[sensor]!==nextCut)
+                void send(buildWireToggle(id,sensor,room.wires[sensor]),(nextCut?'cắt ':'nối ')+sensor);
+            }}/>
             <span className="view-tag"><i/> ZONE F03</span>
-            <div className="view-hint"><Icon name="orbit"/> Kéo để xoay <b>·</b> Cuộn để thu phóng</div>
+            <div className="view-hint"><Icon name="orbit"/> Kéo nền để xoay <b>·</b> Cuộn để thu phóng</div>
           </div>
           <div className="view-foot"><span><Icon name="axes"/> Hệ tọa độ · mét</span><div><b>{s?s.physics.rooms.length:'—'}</b> phòng <i/> <b>{s?s.physics.fires.length:'—'}</b> nguồn lửa <i/> <b>{s?s.physics.people.length:'—'}</b> người</div></div>
+          <div className="panel-controls">
+            <div className="person-control"><label>Khi trạm an toàn
+              <select aria-label="Chế độ hồi phục của nhân vật" disabled={!ready||busy} value={s?.physics.personRecoveryMode??''}
+                onChange={e=>void issue('setPersonRecoveryMode',{mode:e.currentTarget.value},'chế độ hồi phục')}>
+                {!s&&<option value="">Chờ host</option>}<option value="auto_return">Tự quay lại khi SAFE</option><option value="manual">Thủ công</option>
+              </select></label>
+              <button aria-pressed={personIdleRoam} onClick={()=>setPersonIdleRoam(v=>!v)}>Nhân vật: {personIdleRoam?'Đi lại nhẹ':'Đứng yên'}</button>
+            </div>
+            <AudioControl/>
+          </div>
         </section>
         <aside className="inspector"><div className="section-head"><div><div className="eyebrow">TELEMETRY <span>/</span> ORACLE</div><h2>Trạng thái trạm</h2></div><Icon name="pulse"/></div>
+          {selected&&(fire||person)&&<section className="object-inspector" aria-label="Thuộc tính vật thể">
+            <div className="eyebrow">VẬT THỂ ĐANG CHỌN</div><h3>{fire?'Ngọn lửa':'Người'} · {selected.id}</h3>
+            <p>{(fire??person)!.roomId} · x {(fire??person)!.x.toFixed(2)} m · z {(fire??person)!.z.toFixed(2)} m</p>
+            {fire&&<FireSliders key={fire.id} fire={fire} onUpdate={cmd=>send(cmd,'chỉnh lửa '+fire.id)}/>}
+            {person&&<p>Trạng thái từ host: <strong>{person.state}</strong></p>}
+            <button className="remove-object" onClick={remove}>{fire?'Xóa ngọn lửa':'Xóa người'}</button>
+          </section>}
           <div className="cards">{s?.stations.map(st=><StationCard key={st.deviceId} station={st} room={s.physics.rooms.find(r=>r.deviceId===st.deviceId)} expanded={expanded===st.deviceId} onToggle={()=>setExpanded(expanded===st.deviceId?'':st.deviceId)}/> )}
             {!s && <div className="empty">Chưa có snapshot. Chờ host mô phỏng trên máy này.</div>}</div>
         </aside>
