@@ -497,3 +497,92 @@ test('3D4-09 | application bundle embeds the real same-origin SCADA and all thre
     await res.arrayBuffer();
   }
 });
+
+test('3D4B-10 | hand and Ctrl temporarily pan, camera target stays on the three-room floor', async () => {
+  const { isPanMode, clampCameraTarget, DEFAULT_CAMERA_TARGET, DEFAULT_CAMERA_POS } = await import('../src/scene/interaction.ts');
+  for (const tool of ['select', 'fire', 'person', 'cutter', 'pan']) {
+    assert.equal(isPanMode(tool, false), tool === 'pan', tool);
+    assert.equal(isPanMode(tool, true), true, 'Ctrl + ' + tool);
+  }
+  assert.deepEqual(DEFAULT_CAMERA_TARGET, { x: 0, y: .5, z: .5 });
+  assert.deepEqual(DEFAULT_CAMERA_POS, { x: 0, y: 14.5, z: 13.5 });
+  assert.ok(Object.isFrozen(DEFAULT_CAMERA_TARGET) && Object.isFrozen(DEFAULT_CAMERA_POS));
+  for (const [x, wantX] of [[-81, -10.5], [-10.5, -10.5], [-2, -2], [10.5, 10.5], [21, 10.5]]) {
+    for (const [z, wantZ] of [[-19, -4.5], [-4.5, -4.5], [.8, .8], [6.5, 6.5], [15, 6.5]]) {
+      assert.deepEqual(clampCameraTarget(x, z), { x: wantX, y: .5, z: wantZ });
+    }
+  }
+  for (const invalid of [NaN, Infinity, -Infinity]) {
+    assert.throws(() => clampCameraTarget(invalid, 0), RangeError);
+    assert.throws(() => clampCameraTarget(0, invalid), RangeError);
+  }
+});
+
+test('3D4B-11 | UTC+07 sun and moon, day/night lighting, bounded paths and smooth wrap', async () => {
+  const { hcmHourFloat, targetOrbitAngle, computeCelestialState, stepOrbitAngle } = await import('../src/scene/celestial.ts');
+  assert.equal(hcmHourFloat(Date.UTC(2026, 11, 9, 17)), 0);
+  assert.equal(hcmHourFloat(Date.UTC(2026, 11, 9, 23, 30)), 6.5);
+  assert.equal(hcmHourFloat(Date.UTC(2026, 11, 10, 15, 15)), 22.25);
+  const state = hour => computeCelestialState(targetOrbitAngle(hour));
+  const days = [state(6), state(12)], nights = [state(22), state(2)];
+  assert.deepEqual(days.map(s => s.phaseLabel), ['Bình minh', 'Ban ngày']);
+  assert.deepEqual(nights.map(s => s.phaseLabel), ['Ban đêm', 'Ban đêm']);
+  const luminance = hex => {
+    assert.match(hex, /^#[\da-f]{6}$/i);
+    const channels = hex.slice(1).match(/../g).map(v => parseInt(v, 16) / 255)
+      .map(v => v <= .04045 ? v / 12.92 : ((v + .055) / 1.055) ** 2.4);
+    return channels[0] * .2126 + channels[1] * .7152 + channels[2] * .0722;
+  };
+  for (const day of days) for (const night of nights) {
+    assert.ok(day.sunVisible && day.sunPos[1] > 0 && !day.moonVisible);
+    assert.ok(night.moonVisible && night.moonPos[1] > 0 && !night.sunVisible && night.starOpacity > 0);
+    assert.ok(day.lightIntensity > night.lightIntensity && luminance(day.skyColor) > luminance(night.skyColor));
+  }
+  for (let quarter = 0; quarter < 96; quarter++) {
+    const s = state(quarter / 4);
+    for (const [x, y, z] of [s.sunPos, s.moonPos]) {
+      assert.ok(Math.abs(x) <= 10.500001 && y >= -1.600001 && y <= 4.700001);
+      assert.equal(z, -5.6, 'Orbit must stay behind the rear wall');
+    }
+    assert.ok(s.starOpacity >= 0 && s.starOpacity <= 1);
+  }
+  const gap = (a, b) => Math.abs(Math.atan2(Math.sin(a - b), Math.cos(a - b)));
+  for (const [start, goal] of [[targetOrbitAngle(6), targetOrbitAngle(22)], [targetOrbitAngle(22), targetOrbitAngle(6)],
+    [2 * Math.PI - .12, .15], [.15, 2 * Math.PI - .12]]) {
+    assert.ok(gap(stepOrbitAngle(start, goal, 1 / 60, false), goal) < 1e-10);
+    let prev = start;
+    for (let frame = 0; frame < 3; frame++) {
+      const next = stepOrbitAngle(prev, goal, 1 / 60, true);
+      assert.ok(gap(next, goal) < gap(prev, goal) && gap(next, goal) > 1e-6, 'Advance, but do not snap in one frame');
+      assert.ok(Math.abs(gap(prev, next) + gap(next, goal) - gap(prev, goal)) < 1e-9, 'Move along the short arc');
+      prev = next;
+    }
+  }
+});
+
+test('3D4B-12 | deployed sky and camera bundle is byte-identical, offline, CSP-bound and map-free', async () => {
+  const artifacts = files(distDir), source = files(path.join(clientDir, 'src')), forbidden = originals();
+  assert.equal(artifacts.filter(f => /\.map$/i.test(f)).length, 0);
+  const sink = 'dangerouslySetInnerHTML';
+  const builtJS = artifacts.filter(f => f.endsWith('.js')).map(f => fs.readFileSync(f, 'utf8')).join('\n');
+  const vendor = fs.readFileSync(path.join(path.dirname(require.resolve('react-dom/package.json')), 'cjs/react-dom.production.min.js'), 'utf8');
+  const sinks = s => [s.split(sink).length - 1, [...s.matchAll(/\.dangerouslySetInnerHTML\b/g)].length,
+    [...s.matchAll(/["']dangerouslySetInnerHTML["']/g)].length, [...s.matchAll(/children dangerouslySetInnerHTML defaultValue/g)].length];
+  assert.deepEqual(sinks(vendor), [13, 8, 4, 1]);
+  assert.deepEqual(sinks(builtJS), sinks(vendor));
+  for (const f of source) assert.ok(!fs.readFileSync(f, 'utf8').includes(sink), path.relative(clientDir, f));
+  assert.ok(builtJS.includes('Di chuyển góc nhìn') && builtJS.includes('Quay lặn/mọc mượt'), 'Serve this phase, not an earlier build');
+  const { url } = await startServer();
+  for (const f of artifacts) {
+    const relative = path.relative(distDir, f), bytes = fs.readFileSync(f);
+    const text = bytes.toString('utf8').replaceAll('\\/', '/');
+    assert.ok(!/https?:\/\//i.test(text) && !/(?:\b(?:src|href)\s*=\s*["']|url\(\s*["']?)\/\//i.test(text), relative);
+    assert.ok(!forbidden.some(v => bytes.includes(v)), 'Private data in ' + relative);
+    const res = await fetch(new URL(relative === 'index.html' ? '/' : '/' + relative, url),
+      { redirect: 'error', signal: AbortSignal.timeout(5000) });
+    assert.equal(res.status, 200, relative);
+    assert.equal(new URL(res.url).origin, new URL(url).origin);
+    csp(res, url, false);
+    assert.ok(Buffer.from(await res.arrayBuffer()).equals(bytes), relative + ' must be the production artifact');
+  }
+});

@@ -1,6 +1,18 @@
 import type { SimSnapshot } from '../types/sim.ts';
 
-export type ToolMode = 'select' | 'fire' | 'person' | 'cutter';
+export type ToolMode = 'select' | 'fire' | 'person' | 'cutter' | 'pan';
+
+export const DEFAULT_CAMERA_TARGET = Object.freeze({ x: 0, y: 0.5, z: 0.5 });
+export const DEFAULT_CAMERA_POS = Object.freeze({ x: 0, y: 14.5, z: 13.5 });
+
+export function isPanMode(tool: ToolMode, ctrlHeld: boolean): boolean {
+  return tool === 'pan' || ctrlHeld;
+}
+
+export function clampCameraTarget(x: number, z: number) {
+  return { x: clamp(x, -10.5, 10.5), y: DEFAULT_CAMERA_TARGET.y, z: clamp(z, -4.5, 6.5) };
+}
+
 type EntityKind = 'fire' | 'person';
 export type Selection = { kind: EntityKind; id: string } | null;
 export type DragPreview = { kind: EntityKind; id: string; x: number; z: number } | null;

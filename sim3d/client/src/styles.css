@@ -770,3 +770,20 @@ input:focus-visible,select:focus-visible {outline: 2px solid var(--mint); outlin
 @media (max-width:440px) {
   .scenario-groups {grid-template-columns: 1fr;}
 }
+
+.canvas-box.pan-active,.canvas-box.pan-active canvas {cursor: grab;}
+.canvas-box.pan-active canvas:active,.canvas-box canvas[data-panning="true"] {cursor: grabbing;}
+.view-settings {
+  display: flex; align-items: center; flex-wrap: wrap; gap: 5px 8px;
+  margin-top: 8px; padding-top: 8px; border-top: 1px solid var(--line);
+}
+.view-settings button,.sky-phase {display: inline-flex; align-items: center; gap: 5px;}
+.view-settings button {
+  border: 1px solid #48616b; border-radius: 5px;
+  background: #23343d; color: #e8f1f0; padding: 5px 8px;
+  font: 550 12px system-ui,sans-serif;
+}
+.view-settings button[aria-pressed=true] {border-color: #60987f; color: #cff4df;}
+.view-settings kbd {font: 11px var(--mono); opacity: .78;}
+.view-settings svg {width: 14px; height: 14px;}
+.sky-phase {color: #f3d99b; font-size: 12px;}

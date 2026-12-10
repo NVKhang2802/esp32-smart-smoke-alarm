@@ -1,7 +1,8 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from 'react';
 import { Scene3D } from './scene/Scene3D';
 import { createSimClient } from './net/simClient';
-import { buildMoveEntity, buildPlaceFire, buildPlacePerson, buildUpdateFire, buildWireToggle, reconcileSelection, type Selection, type ToolMode } from './scene/interaction';
+import { isPanMode, buildMoveEntity, buildPlaceFire, buildPlacePerson, buildUpdateFire, buildWireToggle, reconcileSelection, type Selection, type ToolMode } from './scene/interaction';
+import { computeCelestialState, hcmHourFloat, targetOrbitAngle } from './scene/celestial';
 import { BuzzerAudioEngine, selectBuzzerTone } from './audio/buzzerAudio';
 import { dayPeriod, formatReading, type SimFire, type SimPhysicsRoom, type SimStation } from './types/sim';
 
@@ -20,6 +21,9 @@ const dateFmt = new Intl.DateTimeFormat('vi-VN',{day:'2-digit',month:'2-digit',y
 const timeFmt = new Intl.DateTimeFormat('vi-VN',{hour:'2-digit',minute:'2-digit',second:'2-digit',hour12:false,timeZone:'Asia/Ho_Chi_Minh'});
 const icons = {
   cube:'M12 2 21 7v10l-9 5-9-5V7l9-5Zm-9 5 9 5 9-5m-9 5v10',
+  hand:'M7 13V6a1.4 1.4 0 0 1 2.8 0v5-7a1.4 1.4 0 0 1 2.8 0v7-6a1.4 1.4 0 0 1 2.8 0v6-4a1.4 1.4 0 0 1 2.8 0v7c0 4-2 7-6 7-2 0-4-1-5-3l-4-5a1.5 1.5 0 0 1 2.1-2.1L7 13Z',
+  sun:'M15.5 12a3.5 3.5 0 1 1-7 0 3.5 3.5 0 0 1 7 0ZM12 2v3m0 14v3M2 12h3m14 0h3M5 5l2 2m10 10 2 2M5 19l2-2M17 7l2-2',
+  moon:'M20.5 14.5A8.5 8.5 0 0 1 9.5 3.6 8.6 8.6 0 1 0 20.5 14.5Z',
   layers:'m3 8 9-5 9 5-9 5-9-5Zm0 5 9 5 9-5M3 17l9 5 9-5',
   panel:'M4 5h16v14H4zM14 5v14', plug:'M7 2v5m6-5v5M4 7h12v3a6 6 0 0 1-12 0V7Zm6 9v5',
   external:'M14 3h7v7m0-7L10 14m-1-9H4v15h15v-6',
@@ -73,6 +77,7 @@ const tools: {mode:ToolMode; label:string; icon:Glyph; help:string}[] = [
   {mode:'fire',label:'Thả Lửa',icon:'fire',help:'Nhấp vào điểm trên sàn để đặt lửa. Dùng Chọn / Kéo để chỉnh nhiệt và khói.'},
   {mode:'person',label:'Thả Người',icon:'person',help:'Nhấp vào sàn để đặt một người. Vị trí và trạng thái sơ tán do host quyết định.'},
   {mode:'cutter',label:'Kìm cắt dây',icon:'wire',help:'Nhấp dây MQ-2 hoặc DHT22 trên hộp ESP32 để cắt hoặc nối lại dây mô phỏng.'},
+  {mode:'pan',label:'Di chuyển góc nhìn',icon:'hand',help:'Giữ Ctrl hoặc chọn Bàn tay để kéo di chuyển căn phòng tự do; cuộn để thu phóng.'},
 ];
 type Command = {op:string; payload:Record<string,unknown>};
 type Levels = Pick<SimFire,'heat'|'smoke'>;
@@ -152,6 +157,10 @@ export default function App() {
   const [expanded,setExpanded]=useState('ESP32_SMOKE_N09_A01');
   const [notice,setNotice]=useState(''),[pending,setPending]=useState(0);
   const [tool,setTool]=useState<ToolMode>('select'),[selection,setSelection]=useState<Selection>(null);
+  const [ctrlHeld,setCtrlHeld]=useState(false),[resetViewSignal,setResetViewSignal]=useState(0);
+  const [celestialEnabled,setCelestialEnabled]=useState(true),[animateSky,setAnimateSky]=useState(true);
+  const panActive=isPanMode(tool,ctrlHeld);
+  const resetView=useCallback(()=>setResetViewSignal(v=>v+1),[]);
   const [personIdleRoam,setPersonIdleRoam]=useState(false);
   const [split,setSplit]=useState(false), [equalSplit,setEqualSplit]=useState(false);
   const [demoTab,setDemoTab]=useState<DemoTab>('scenarios');
@@ -164,6 +173,7 @@ export default function App() {
     const unsub=client.subscribe(reset); client.start(); return ()=>{unsub();client.stop();};
   },[]);
   const ready=connected && s!==null, busy=pending>0;
+  const sky=ready ? computeCelestialState(targetOrbitAngle(hcmHourFloat(s.nowMs))) : null;
   const selected=reconcileSelection(selection,ready?s:null);
   const fire=selected?.kind==='fire'?s?.physics.fires.find(f=>f.id===selected.id):undefined;
   const person=selected?.kind==='person'?s?.physics.people.find(p=>p.id===selected.id):undefined;
@@ -184,15 +194,19 @@ export default function App() {
   },[selection,issue]);
   useEffect(()=>{
     function key(e:KeyboardEvent) {
+      if(e.key==='Control') {setCtrlHeld(true); return;}
       if(e.repeat || e.isComposing || e.ctrlKey || e.metaKey || e.altKey || e.shiftKey ||
         (e.target instanceof Element && e.target.closest('input,select,textarea,[contenteditable]:not([contenteditable=false])'))) return;
-      if(/^[1-4]$/.test(e.key)) {e.preventDefault();setTool(tools[Number(e.key)-1].mode);}
+      if(/^[1-5]$/.test(e.key)) {e.preventDefault();setTool(tools[Number(e.key)-1].mode);}
+      else if(e.key.toLowerCase()==='r') {e.preventDefault();resetView();}
       else if(e.key==='Escape') {e.preventDefault();setSelection(null);setTool('select');}
       else if((e.key==='Delete'||e.key==='Backspace')&&selection) {e.preventDefault();remove();}
     }
-    window.addEventListener('keydown',key);
-    return ()=>window.removeEventListener('keydown',key);
-  },[remove,selection]);
+    const release=(e:KeyboardEvent)=>{if(e.key==='Control')setCtrlHeld(false);};
+    const blur=()=>setCtrlHeld(false);
+    window.addEventListener('keydown',key);window.addEventListener('keyup',release);window.addEventListener('blur',blur);
+    return ()=>{window.removeEventListener('keydown',key);window.removeEventListener('keyup',release);window.removeEventListener('blur',blur);};
+  },[remove,selection,resetView]);
   const runDemo=useCallback(async(commands:readonly DemoCommand[], label:string)=>{
     const live=client.getState();
     if(demoLock.current || !live.connected || !live.snapshot || !commands.length) return;
@@ -237,12 +251,21 @@ export default function App() {
         <section className="view"><div className="section-head"><div><div className="eyebrow">TẦNG 03 <span>/</span> DIGITAL TWIN</div><h2>Không gian mô phỏng</h2></div><span className="mode"><Icon name="cube"/> 3D</span></div>
           <div className="tool-dock">
             <div className="tool-row" role="group" aria-label="Công cụ 3D">
-              {tools.map((t,i)=><button key={t.mode} aria-pressed={t.mode===tool} onClick={()=>setTool(t.mode)}>
+              {tools.map((t,i)=><button key={t.mode} aria-pressed={t.mode===tool} aria-keyshortcuts={String(i+1)} onClick={()=>setTool(t.mode)}>
                 <Icon name={t.icon}/>{t.label}<kbd>{i+1}</kbd></button>)}
             </div>
             <p>{tools.find(t=>t.mode===tool)?.help}</p>
+            <div className="view-settings" role="group" aria-label="Góc nhìn và bầu trời">
+              <button onClick={resetView} aria-keyshortcuts="R"><Icon name="axes"/>Về giữa <kbd>R</kbd></button>
+              <button aria-pressed={celestialEnabled} onClick={()=>setCelestialEnabled(v=>!v)}>Trời &amp; Ánh sáng: {celestialEnabled?'Bật':'Tắt'}</button>
+              <button aria-pressed={animateSky} onClick={()=>setAnimateSky(v=>!v)}>Quay lặn/mọc mượt: {animateSky?'Bật':'Tắt'}</button>
+              <span className="sky-phase" title="Pha trời theo đồng hồ mô phỏng UTC+07">
+                {sky&&<Icon name={sky.phaseLabel==='Ban đêm'?'moon':'sun'}/>} {sky?.phaseLabel??'Chờ giờ mô phỏng'}
+              </span>
+            </div>
           </div>
-          <div className="canvas-box"><Scene3D snapshot={s} connected={ready} onPressButton={press}
+          <div className={'canvas-box'+(panActive?' pan-active':'')}><Scene3D snapshot={s} connected={ready} onPressButton={press}
+            panActive={panActive} resetViewSignal={resetViewSignal} celestialEnabled={celestialEnabled} animateSky={animateSky}
             tool={tool} selection={selected} personIdleRoam={personIdleRoam} onSelect={setSelection}
             onPlaceFire={(x,z)=>void send(buildPlaceFire(x,z),'đặt lửa')}
             onPlacePerson={(x,z)=>void send(buildPlacePerson(x,z),'đặt người')}
@@ -253,7 +276,8 @@ export default function App() {
                 void send(buildWireToggle(id,sensor,room.wires[sensor]),(nextCut?'cắt ':'nối ')+sensor);
             }}/>
             <span className="view-tag"><i/> ZONE F03</span>
-            <div className="view-hint"><Icon name="orbit"/> Kéo nền để xoay <b>·</b> Cuộn để thu phóng</div>
+            <div className="view-hint"><Icon name={panActive?'hand':'orbit'}/>
+              {ctrlHeld?'Đang giữ Ctrl · Kéo bàn tay':panActive?'Kéo bàn tay để di chuyển':'Kéo nền để xoay · Giữ Ctrl để di chuyển'} <b>·</b> Cuộn để thu phóng</div>
           </div>
           <div className="view-foot"><span><Icon name="axes"/> Hệ tọa độ · mét</span><div><b>{s?s.physics.rooms.length:'—'}</b> phòng <i/> <b>{s?s.physics.fires.length:'—'}</b> nguồn lửa <i/> <b>{s?s.physics.people.length:'—'}</b> người</div></div>
           <div className="panel-controls">
