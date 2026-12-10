@@ -1,206 +1,112 @@
-# 🚨 Hệ Thống Báo Khói Cảnh Báo Sớm IoT (Early Smoke Detection & Warning System)
+# Hệ thống báo khói ESP32 · Nhóm 09, HUIT
 
-> **Đề tài: Hệ thống Báo khói Cảnh báo sớm — Nhóm 09 (N09) HUIT**  
-> **Nền tảng:** ESP32 (ESP32-WROOM-32D) | FreeRTOS / Arduino Framework  
-> **Giao thức:** MQTT (PubSubClient, ArduinoJson v7) | EMQX Public Broker  
-> **Mô phỏng & Giám sát:** Wokwi Simulator | Node-RED Dashboard | Web Realtime Dashboard  
+Ba trạm ở P302, P303 và P304 đo khói (MQ-2), nhiệt độ và độ ẩm (DHT22). Firmware quyết định báo động cục bộ; Node-RED điều phối các trạm; Web SCADA đọc MQTT trực tiếp. **Muốn chạy thử sau khi clone? Bắt đầu ở [Chế độ 1](#offline)**. Không cần khởi động broker, mở Wokwi hay nối thiết bị.
 
----
+**Sau Phase 4: 540/540 ca kiểm thử phần mềm ngoại tuyến đạt. Phase 5 vẫn HOLD:** chưa xác nhận an toàn phần cứng, mạng triển khai hoặc hiệu năng trên board. Đây là dự án thử nghiệm, không thay cho hệ thống báo cháy đang vận hành.
 
-## 📌 1. Giới Thiệu Dự Án
+| Đã kiểm chứng | Phạm vi |
+|---|---|
+| 68/68 Unity native | Chạy lõi C++ trên máy phát triển, không nạp ESP32. |
+| 466/466 JavaScript | 281 ca Node-RED và 185 ca Web. |
+| 6/6 E2E ba tầng | Đường chạy C++ thật → function và wiring trong flow export → Web thật, cùng chiều lệnh/ACK ngược lại. |
+| Kiểm tra ngoài 540 ca trên | 12/12 function đồng bộ theo byte UTF-8; 56 node, 50 cạnh, 0 đích treo; 25/25 tệp JavaScript hợp lệ cú pháp. |
 
-Dự án nghiên cứu và phát triển **Hệ thống giám sát và cảnh báo khói sớm thông minh** ứng dụng vi điều khiển ESP32 và công nghệ IoT. Hệ thống có khả năng đo đạc liên tục các thông số môi trường (nồng độ khí gas/khói PPM, nhiệt độ, độ ẩm), áp dụng thuật toán lọc tín hiệu số và mô hình **Máy trạng thái hữu hạn (FSM)** để đưa ra các cấp độ phản ứng kịp thời: từ cảnh báo âm thanh, tự động kích hoạt quạt hút khói/relay, đến phát tín hiệu báo động khẩn cấp đa kênh qua MQTT Broker.
+## Ba tầng làm gì?
 
-Dự án được xây dựng theo chuẩn **Lean & Clean Code**, kiểm soát bộ nhớ nghiêm ngặt (**Zero Heap Fragmentation**), đảm bảo hoạt động bền bỉ, tin cậy trong môi trường nhúng thực tế.
+1. **Firmware** ([`src/`](src/), [`lib/core/`](lib/core/)): lấy mẫu, lọc EMA, kiểm tra chất lượng và chạy máy trạng thái khói. Mẫu MQ-2 lỗi không phải khói bằng 0 và không được tự nhả báo động đã chốt. Các nhánh `SAFE`, `WARNING`, `ALARM`, `COOLDOWN`, `FAULT` khác nhau; TEST là xung kiểm tra còi 500 ms, không phải bằng chứng đã hết cháy. Firmware xử lý lệnh, trả ACK sau khi tính trạng thái và gửi bù lịch sử khi có mạng.
+2. **Node-RED** ([`nodered/functions/`](nodered/functions/), [flow để import](nodered/flows_smoke_detector.json)): giải mã, theo dõi hiện diện và sự cố, áp luật quạt/cảnh báo, lập lịch và định tuyến lệnh. Với 12 function có tệp nguồn riêng, bản trong export phải khớp từng byte. Bốn function chỉ có trong export; dùng `--check` để kiểm, không cần tự dán body vào editor.
+3. **Web SCADA Direct** ([`web/`](web/)): trình duyệt theo dõi từng phòng qua MQTT, không lấy số liệu từ dashboard nội bộ của Node-RED. Tách lệnh đã yêu cầu, ACK xác nhận và dữ liệu sống. ACK không phải phép đo độc lập của relay hay còi.
 
----
+## Từ bản cũ trên main sang bản preview
 
-## 🌟 2. Tính Năng Nổi Bật (Key Features)
+- **Mở Web mà không thấy số là đúng.** Trang bắt đầu ngoại tuyến với `UNKNOWN` / `N/A`, không tự kết nối `broker.emqx.io`, không điền số đo mặc định. Số 0 đo hợp lệ vẫn là 0; không suy `SAFE` từ heartbeat hoặc thiếu số liệu. Thư viện MQTT và biểu đồ nằm trong repo; không cần CDN, giá trị token nhúng, modal giả lập hoặc nút Reset/Clear Fault từ xa. Xóa biểu đồ trong tab không reset trạm.
+- **Kết nối do người dùng chọn.** Mở **Kết nối MQTT**, nhập URL WSS của broker riêng, ví dụ cú pháp `wss://host/mqtt`. Trình duyệt từ chối `ws://` và URL chứa user/password, query hoặc fragment. Nếu mất kết nối, kết nối lại thủ công. Chỉ vai trò operator/admin, kết nối broker và trạm có tin hiện diện sống (`ONLINE`) mới có thể gửi lệnh; không phải cứ bấm **Kết nối** là mở mọi nút. Vai trò trên Web là quy tắc giao diện, không thay cho ACL ở broker.
+- **Fan OFF và Buzzer MUTE bị khóa ở hai nơi:** cả nút và hàm gửi lệnh từ chối khi khói đã chốt, trạm ở trạng thái không an toàn/không xác định hoặc còn bằng chứng sơ tán. Qua reconnect, yêu cầu Rule 5 và khóa riêng theo trạm từ ACK sơ tán dương (`evacSafetyHold`) không mất chỉ vì bản tin `SAFE` đầu tiên. Snapshot ACK có thể hết hiệu lực trong khi khóa vẫn còn. Không dùng reload để suy ra đã hết sơ tán.
 
-- **Đo lường & Phân tích môi trường thời gian thực:**
-  - Cảm biến khói/khí gas **MQ-2** với thuật toán lấy mẫu trung bình động (**Moving Average 5 mẫu**) và tính toán đường cong đặc tuyến $R_s / R_0$.
-  - Cảm biến nhiệt - ẩm kỹ thuật số **DHT22** độ chính xác cao.
-- **Máy trạng thái hữu hạn (FSM - Finite State Machine):**
-  - Quản lý 5 trạng thái vận hành chặt chẽ: `NORMAL` (Bình thường), `PRE_ALARM` (Tiền cảnh báo), `ALARM` (Báo động cháy), `FAULT` (Sự cố phần cứng), `COOLDOWN/TEST` (Hồi phục / Kiểm tra).
-- **Bộ đệm vòng ngoại tuyến (Offline Circular Buffer):**
-  - Tích hợp bộ nhớ đệm vòng lưu trữ dữ liệu cảm biến cục bộ khi mất kết nối mạng.
-  - Tự động đồng bộ lịch sử (`history/sync`) lên Broker ngay khi kết nối mạng phục hồi, chống thất thoát dữ liệu quan trọng.
-- **Cơ chế tự phục hồi kết nối (Self-Healing Network):**
-  - Tự động tái kết nối WiFi và MQTT Broker theo thuật toán **Non-blocking Exponential Backoff**.
-  - Đăng ký cơ chế **LWT (Last Will and Testament)** cảnh báo trạng thái thiết bị ngoại tuyến tức thì cho hệ thống trung tâm.
-- **Bàn kiểm thử sự cố từ xa (Fault Injection Sandbox):**
-  - Hỗ trợ nhận lệnh kiểm thử sự cố từ Web/MQTT: ngắt giả lập cảm biến MQ-2, làm đơ DHT22, hoặc kiểm tra lỗi truyền động (Actuator failure) nhằm đánh giá độ bền bỉ của hệ thống.
-- **Web Dashboard & Node-RED thời gian thực:**
-  - Giao diện Web trực quan hiển thị đồng hồ đo PPM khói (Gauge), biểu đồ nhiệt độ - độ ẩm, đèn LED hiển thị trạng thái FSM, điều khiển quạt / còi từ xa và phát âm thanh còi hú trực tiếp trên trình duyệt.
+### Hợp đồng MQTT
 
----
+Đặt `L = Nhom09/smoke`; `D = L/v2/HUIT_A/F03/<phòng>/<device_id>`. Các ký hiệu này biểu diễn đường dẫn, không phải chuỗi gửi nguyên văn.
 
-## 🔌 3. Sơ Đồ Đấu Nối Phần Cứng (Hardware Pinout)
+| Phòng | Thiết bị | Telemetry, keep-alive, alarm, status và tuyến điều khiển |
+|---|---|---|
+| P302 | `ESP32_SMOKE_N09_A01` | V2 theo phòng **và** V1 dùng chung cho trạm chính. |
+| P303 | `ESP32_SMOKE_N09_A02` | V2 theo phòng; không coi lệnh V1 của A01 là lệnh trạm này. |
+| P304 | `ESP32_SMOKE_N09_A03` | V2 theo phòng; không gán dữ liệu cho trạm khác. |
 
-Hệ thống được thiết kế và mô phỏng trên nền tảng **Wokwi** (`diagram.json`, `wokwi.toml`) với sơ đồ chân như sau:
+- **34 topic đích danh của Web:** tám hậu tố `telemetry`, `keep_alive`, `event/alarm`, `status`, `history/sync`, `cmd/fan`, `cmd/buzzer`, `cmd/scheduler` ở bốn gốc (L và ba D), cộng `Nhom09/smoke/lwt` và `Nhom09/smoke/middleware/status`. Không wildcard, không subscribe auth thô. LWT chung phải nhận diện trạm bằng `device_id`; trạng thái middleware không thay cho trạng thái trạm. Các tuyến LWT và history chung là ngoại lệ có chủ đích, không biến A02/A03 thành trạm điều khiển V1.
+- **Ngưỡng lịch** (giờ UTC+07, theo thứ tự báo động / an toàn): DAY từ 06:00 đến trước 22:00 là **400 / 300 ppm**; NIGHT từ 22:00 đến trước 06:00 là **350 / 262.5 ppm**, không phải 250. Một lần chạy lịch phát ba tuyến D và một bản V1 cho A01 với cùng ID như bản V2 của A01; phân biệt lịch mong muốn, lịch quan sát và lịch ACK xác nhận.
+- **Luật cục bộ và sơ tán khác nhau.** Rule 1/2 có thể bật quạt theo `source_mode: auto`, không chiếm MANUAL. `UNMUTE` của Rule 1 vẫn là cục bộ dù ưu tiên CRITICAL. Rule 5 khi khói **> 600 ppm** nhắm các trạm *khác* cùng tòa/tầng; lệnh nhận diện bằng `action: EVAC`, `cmd_class: "CMD-ZONE-EVACUATION"` và `origin_device_id`. Web quan sát lệnh này, không phát lại nó.
+- **Lệnh và phản hồi:** trần cho topic/payload đi xuống lần lượt **72 B / 432 B UTF-8**, không đếm ký tự; buffer MQTT firmware **512 B** không có nghĩa payload được dùng trọn 512 B. Lệnh Web có `schema_ver`, `device_id`, `cmd_id`, `source_mode` và `action` hoặc `mode`; QoS 1, không retain. Chỉ đối chiếu ACK phù hợp trạm, tên lệnh, ID, thời hạn và trạng thái áp dụng; phân biệt bị từ chối với hết hạn. QoS đăng ký không nâng QoS của bên phát.
+- **History:** formatter phát bản ghi phẳng; **306 B** là kích thước *mẫu chuẩn*, không phải độ dài cố định của mọi bản tin. Hai tuyến `L/history/sync` và `D/history/sync` có thể mang cùng bản ghi. Reader giữ chính xác các chữ số `uint64` (kể cả vượt giới hạn số nguyên an toàn của JavaScript), khử trùng và giữ tối đa **200 bản ghi/nhóm**, tách nhóm vô danh; replay không cập nhật trạng thái sống hoặc EVAC.
 
-| Linh Kiện / Thiết Bị | Loại Tín Hiệu | Chân ESP32 | Mô Tả Chức Năng |
-| :--- | :---: | :---: | :--- |
-| **Cảm biến khói MQ-2** | Analog In | **GPIO 34** (ADC1_CH6) | Đọc điện áp analog từ cầu phân áp, chuyển đổi sang nồng độ PPM |
-| **Cảm biến DHT22** | Digital In/Out | **GPIO 4** | Giao thức 1-Wire đọc nhiệt độ (°C) và độ ẩm (%RH) |
-| **Còi chíp (Buzzer)** | PWM Output | **GPIO 16** (LEDC Ch0) | Điều khiển tần số âm thanh (2000Hz base, 800Hz alarm, 50% duty) |
-| **Relay Quạt Hút (Fan)** | Digital Out | **GPIO 17** | Kích hoạt quạt hút khói khẩn cấp / Đèn chỉ thị quạt |
-| **Nút bấm nhấn nhả (Button)** | Digital In | **GPIO 18** (INPUT_PULLUP) | Nút bấm vật lý bật/tắt quạt thủ công với thuật toán chống rung (Debounce) |
+**Nếu từng dùng MQTTX:** [collection](tests/mqttx_scenario_collection.json) là tài liệu mẫu hỗn hợp, không phải cấu hình để mở trên mạng thật và không phải bộ 34 topic của Web. Nó vẫn trỏ broker công cộng và có wildcard, raw auth, ví dụ telemetry có trường phiên nhưng thiếu cờ chất lượng/FSM, lệnh chỉ có `source` hoặc thiếu định danh. Các mẫu 24–31 có nhiều trường telemetry hiện hành hơn; nhãn một ca không chứng minh thiết bị đã thực thi. Không replay toàn bộ collection. Lấy [fixture V2](tests/fixtures/mqtt_contract_v2_fixtures.json) và [E2E](tests/e2e_offline_integration.test.js) làm đối chiếu cho topic, trường, kiểu và ACK mới.
 
----
+<a id="offline"></a>
+## Chế độ 1: kiểm thử hoàn toàn ngoại tuyến
 
-## 📡 4. Giao Thức Mạng & Danh Mục MQTT Topics
+Chạy từ gốc bản clone Linux, với Git, Bash, `unshare` (user/network namespace được phép), Node.js có `--test-isolation=none` (đã chạy với **24.19.0**), `g++` hỗ trợ C++17 và PlatformIO Core (`pio` trong PATH). Không cần npm install cho các bộ JS của repo; không cần broker, Wokwi license/key, Telegram hoặc thiết bị. Dùng **clone đủ lịch sử, không dùng `--depth 1`**, để test di trú đọc đúng flow cũ.
 
-Hệ thống giao tiếp qua máy chủ MQTT **`broker.emqx.io`** (Port: `1883`) với Client ID duy nhất dạng `ESP32_Smoke_Nhom04_<MAC>`. Định dạng gói tin sử dụng JSON chuẩn hóa:
+**Bản clone không chứa toolchain và cache.** Trước khi ngắt mạng, cài sẵn công cụ hoặc nhận cache tin cậy ngoại tuyến: PlatformIO native + Unity/SCons, và headers ArduinoJson v7 tương thích bản trong `platformio.ini`. Nếu lần đầu tải platform/phụ thuộc thì **đó là bước chuẩn bị có mạng, không phải kiểm thử offline**. Nếu không có cache, một bản clone trống không thể tự tải phụ thuộc trong namespace cô lập. Không phải sao chép cấu hình broker hay khóa của người khác.
 
-| Nhóm Topic | MQTT Topic Path | Chiều Dữ Liệu | Mục Đích |
-| :--- | :--- | :---: | :--- |
-| **Telemetry** | `Nhom09/smoke/telemetry` | ESP32 ➔ Broker | Gửi định kỳ PPM khói, nhiệt độ, độ ẩm, trạng thái quạt/còi |
-| **Event Alarm** | `Nhom09/smoke/event/alarm` | ESP32 ➔ Broker | Bản tin sự kiện khẩn cấp khi chuyển trạng thái `ALARM` |
-| **Status** | `Nhom09/smoke/status` | ESP32 ➔ Broker | Báo cáo thông số hệ thống, chu kỳ lặp, trạng thái FSM |
-| **Device Control** | `Nhom09/smoke/cmd/fan` | Broker ➔ ESP32 | Lệnh bật/tắt quạt từ xa (`{"state": "ON"|"OFF"}`) |
-| **Buzzer Control** | `Nhom09/smoke/cmd/buzzer` | Broker ➔ ESP32 | Lệnh tắt âm còi báo khẩn cấp (`{"state": "OFF"}`) |
-| **Mode Control** | `Nhom09/smoke/cmd/mode` | Broker ➔ ESP32 | Chuyển chế độ vận hành (`AUTO`, `MANUAL`, `TEST`) |
-| **Fault Injection** | `Nhom09/smoke/cmd/inject_fault` | Broker ➔ ESP32 | Giả lập lỗi cảm biến / actuator phục vụ test bench |
-| **LWT** | `Nhom09/smoke/lwt` | ESP32 ➔ Broker | Thông báo thiết bị mất nguồn / mất kết nối bất ngờ |
-| **Offline Sync** | `Nhom09/smoke/history/sync` | ESP32 ➔ Broker | Đẩy toàn bộ gói tin lưu trong Offline Buffer khi có mạng lại |
+- E2E mặc định tìm `.pio/libdeps/esp32dev/ArduinoJson/src/ArduinoJson.h`. Nếu dùng cache riêng hoặc bản archive, đặt `ARDUINOJSON_INCLUDE` bằng đường dẫn **tuyệt đối đến thư mục chứa `ArduinoJson.h`** trước khi chạy, ví dụ `export ARDUINOJSON_INCLUDE=/duong/dan/ArduinoJson/src` (thay bằng đường dẫn thật).
+- Trong clone đủ lịch sử, test tự dùng Git. Nếu chạy trên bản sao không có `.git`, từ clone đầy đủ xuất đúng flow gốc rồi truyền đường dẫn tuyệt đối; không dùng export mới thay thế:
 
----
-
-## 💻 5. Giao Diện Web Dashboard
-
-Thư mục `web/` chứa toàn bộ mã nguồn giao diện giám sát nền tảng Web:
-- **`index.html`**: Cấu trúc giao diện ngữ nghĩa, thiết kế Dark Mode hiện đại, hỗ trợ Responsive trên Desktop và Mobile.
-- **`style.css`**: Giao diện Glassmorphism, đổ bóng mượt mà, hiệu ứng động cho còi báo và quạt xoay.
-- **`app.js`**: 
-  - Kết nối trực tiếp đến MQTT Broker qua WebSocket (`wss://broker.emqx.io:8084/mqtt`).
-  - Đồng hồ Gauge hiển thị nồng độ khói PPM theo thời gian thực.
-  - Biểu đồ nhiệt độ - độ ẩm thời gian thực.
-  - Web Audio API giả lập âm thanh còi hú khi hệ thống vào trạng thái `ALARM`.
-  - Bộ điều khiển giả lập sự cố (Fault Injection Workbench).
-
----
-
-## 🧪 6. Bộ Kịch Bản Kiểm Thử Tự Động Hóa (Python Test Suite)
-
-Toàn bộ kịch bản kiểm thử được tổ chức quy chuẩn trong thư mục `tests/` với `test_harness.py` dùng chung:
-- **`run_all_tests.py`** (hoặc `python tests/run_all_tests.py`): Trình điều phối chạy toàn bộ hoặc từng tuần (`--all`, `--week6`, `--week7`, `--week8`, `--week9`).
-- **`tests/test_tuan6_application.py`**: Kiểm thử tích hợp E2E Tầng 4 Application & MQTT (15 TCs).
-- **`tests/test_tuan7_business_rules.py`**: Kiểm tra các quy tắc nghiệp vụ & tình huống bất thường (16 TCs).
-- **`tests/test_tuan8_e2e_integration.py`**: Kiểm tra tích hợp liên thông 4 tầng hệ thống IoT (16 TCs).
-- **`tests/test_tuan9_system_robustness.py`**: Kiểm thử độ bền bỉ, stress test, soak test & chống rò rỉ RAM (16 TCs).
-- **`tests/test_middleware_simulator.py`**: Giả lập trạm nút biên kiểm thử Middleware Slide 65.
-- **`tests/test_harness.py`**: Framework dùng chung chuẩn hóa báo cáo PASS/FAIL và console Unicode.
-
----
-
-## 🚀 7. Hướng Dẫn Cài Đặt & Vận Hành
-
-### Yêu Cầu Môi Trường
-- **VS Code** đã cài tiện ích mở rộng: **PlatformIO IDE** và **Wokwi Simulator**.
-- **Python 3.10+** (để chạy các script test tự động).
-
-### 1. Biên dịch Firmware bằng PlatformIO
-```powershell
-# Di chuyển vào thư mục dự án
-cd E:\IoT\DoAn
-
-# Biên dịch mã nguồn ESP32
-pio run
-
-# Nạp vào board thực tế (nếu dùng phần cứng thật)
-pio run --target upload
+```bash
+# Chạy trong clone đầy đủ; giữ biến này khi chuyển sang bản sao.
+export PHASE3AC_LEGACY_FLOW="$(mktemp /tmp/smoke-legacy-flow.XXXXXXXX)"
+git show 4dc8fd64b6e003316dd0c4a998b830b72e757969:nodered/flows_smoke_detector.json > "$PHASE3AC_LEGACY_FLOW"
+# Sau khi test xong: rm -- "$PHASE3AC_LEGACY_FLOW"; unset PHASE3AC_LEGACY_FLOW
 ```
 
-### 2. Chạy mô phỏng trên Wokwi
-1. Cài đặt extension **Wokwi for VS Code**.
-2. Mở file `diagram.json`.
-3. Nhấn tổ hợp phím `F1` hoặc `Ctrl + Shift + P`, chọn **Wokwi: Start Simulator**.
-4. ESP32 sẽ tự động kết nối mạng ảo Wokwi, kết nối broker MQTT và bắt đầu gửi dữ liệu.
+Chạy bốn kiểm tra dưới đây. Ba lệnh đầu cũng có thể chạy trong một shell `unshare -Urn bash`; lệnh E2E **bắt buộc** ở namespace mạng riêng. Để soi cú pháp của cả Web và test, dùng lệnh cuối ở clone Git.
 
-### 3. Mở Web Dashboard
-Mở trực tiếp file `web/index.html` bằng trình duyệt web (hoặc sử dụng Live Server trong VS Code). Dashboard sẽ tự động kết nối tới MQTT Broker và đồng bộ dữ liệu với ESP32 / Wokwi.
-
-### 4. Chạy bộ kiểm thử tự động
-```powershell
-python run_all_tests.py
+```bash
+pio test -e native --verbose
+node nodered/scripts/sync_functions.js --check
+node --test --test-isolation=none nodered/tests/*.test.js web/tests/*.test.js
+unshare -Urn node --test --test-isolation=none tests/e2e_offline_integration.test.js
+git ls-files -z '*.js' | xargs -0 -n 1 node --check
 ```
 
----
+E2E khởi động ba tiến trình C++, chạy function body và wires từ JSON export rồi nạp `web/util.js`, `web/app.js` và ID từ HTML. Đồng hồ, cảm biến, GPIO, broker và DOM được mô phỏng. Credential thử chỉ dùng trong RAM hoặc tệp build riêng dưới `/tmp`; ba binary trạm được dọn khi suite kết thúc bình thường. Script bridge có thể để lại thư mục nguồn trung gian dưới `/tmp`; PlatformIO cũng có thể ghi cache/build cục bộ. Không có bước nào cần đọc/ghi license Wokwi, lấy `TELEGRAM_TOKEN` của máy hay thay cấu hình broker đang chạy. Sáu E2E kiểm: (1) mở bộ đọc trước, đồng bộ ba trạm; (2) chất lượng mẫu và vòng đời báo động; (3) Rule 5 và bản phục hồi cũ đến muộn; (4) lịch và thứ tự AUTH/ACK qua reconnect; (5) liên động và xung TEST; (6) lịch sử, khử trùng và reboot.
 
-## 📂 8. Cấu Trúc Thư Mục Dự Án (Repository Structure)
+## Chế độ 2: mô phỏng nối mạng trong môi trường thử riêng
 
-```
-E:\IoT\DoAn\
-├── .gitignore                          # Cấu hình Git loại trừ file rác và build binaries
-├── README.md                           # Tài liệu giới thiệu tổng quan hệ thống (file này)
-├── platformio.ini                      # Cấu hình biên dịch PlatformIO cho ESP32 Dev Module
-├── diagram.json                        # Sơ đồ mạch phần cứng mô phỏng Wokwi
-├── wokwi.toml                          # File cấu hình liên kết Wokwi Simulator
-├── main.cpp                            # Mirror gốc phục vụ Wokwi Web Simulator
-├── run_all_tests.py                    # Proxy tiện ích chạy nhanh bộ kiểm thử tự động
-│
-├── src/                                # Mã nguồn Firmware C++ chính của ESP32 (Lean & Clean)
-│   ├── config.h                        # Toàn bộ cấu hình chân, ngưỡng cảnh báo, tham số MQTT
-│   ├── fsm.h / fsm.cpp                 # Máy trạng thái hữu hạn (FSM) xử lý cảnh báo
-│   ├── sensors.h / sensors.cpp         # Thuật toán đọc, lọc trung bình động cảm biến MQ-2, DHT22
-│   ├── offline_buffer.h / .cpp         # Bộ đệm vòng lưu trữ dữ liệu offline tự đồng bộ
-│   └── main.cpp                        # Luồng điều khiển trung tâm (Application Orchestrator)
-│
-├── web/                                # Web Dashboard thời gian thực
-│   ├── index.html                      # Giao diện người dùng Dark Mode & Audio siren
-│   ├── style.css                       # Giao diện thiết kế Glassmorphism
-│   └── app.js                          # Logic MQTT WebSocket, Chart, Gauge, Sound siren
-│
-├── nodered/                            # Module dòng dữ liệu Node-RED
-│   ├── flows_smoke_detector.json       # JSON flow cấu hình luồng xử lý và Dashboard
-│   └── generate_flows.py               # Script tự động tạo luồng Node-RED chuẩn hóa
-│
-├── tests/                              # Trung tâm kiểm thử tự động hóa toàn hệ thống
-│   ├── test_harness.py                 # Framework kiểm thử và định dạng báo cáo chuẩn Bộ môn
-│   ├── run_all_tests.py                # Trình điều phối chạy 63 Test Cases từ Tuần 6 đến Tuần 9
-│   ├── test_tuan6_application.py       # 15 Test Cases Tầng 4 Application E2E
-│   ├── test_tuan7_business_rules.py    # 16 Test Cases Business Rules & Abnormal
-│   ├── test_tuan8_e2e_integration.py   # 16 Test Cases End-to-End Integration (M4)
-│   ├── test_tuan9_system_robustness.py # 16 Test Cases System Test & Robustness
-│   ├── test_middleware_simulator.py    # Kịch bản kiểm thử Middleware Slide 65
-│   └── mqttx_collection_slide65.json   # Bộ kịch bản mẫu test bằng MQTTX
-│
-├── tools/                              # Bộ công cụ sinh tài liệu & bộ giả lập (Automation Tools)
-│   ├── presentation/                   # Trình tạo Slide thuyết trình PowerPoint (.pptx)
-│   │   ├── helpers.py                  # Thư viện dùng chung tạo layout, card, màu sắc
-│   │   ├── build_defense_presentation.py # Bộ 8 slide chuẩn bảo vệ chính thức
-│   │   ├── build_weekly_presentation.py  # Trình tạo slide theo tuần (--week 4|5|6)
-│   │   └── export_slides.ps1           # Script xuất slide ra định dạng ảnh
-│   │
-│   ├── docs/                           # Trình tạo tài liệu báo cáo (.docx / .pdf / .md)
-│   │   ├── doc_styler.py               # Thư viện định dạng bảng biểu, header Word dùng chung
-│   │   ├── build_master_report.py      # Báo cáo tổng hợp đồ án hoàn chỉnh 9 tuần (v7)
-│   │   ├── build_defense_handbook.py   # Sổ tay bảo vệ & Cẩm nang Hỏi xoáy đáp xoay
-│   │   ├── build_speaker_notes_pdf.py  # PDF speaker notes
-│   │   ├── build_code_defense_pdf.py   # PDF giải thích chi tiết code main.cpp
-│   │   ├── build_weekly_docs.py        # Trình tạo báo cáo tuần thống nhất (--week N)
-│   │   └── weekly/                     # Bộ sinh báo cáo chi tiết từng tuần 3 -> 9
-│   │       ├── build_week3_docs.py ... build_week9_docs.py
-│   │
-│   └── simulators/                     # Công cụ mô phỏng & kiểm thử trực tiếp
-│       ├── run_esp32_live_node.py      # Giả lập ESP32 gửi telemetry thời gian thực
-│       └── run_mqttx_live_session.py   # Giám sát & ghi nhật ký gói tin MQTT
-│
-├── docs/                               # Tài liệu đầu ra đã hoàn thiện (Word, PDF, PPTX)
-│   ├── word/                           # Báo cáo Word các tuần & Báo cáo tổng hợp v7
-│   ├── pptx/                           # Slide PowerPoint các mốc báo cáo & ảnh xuất
-│   ├── pdf/                            # Sổ tay, hướng dẫn và tài liệu PDF
-│   └── images/                         # Ảnh chụp minh chứng thực nghiệm
-│
-└── logs/                               # Thư mục lưu log kiểm thử thực tế
-    └── .gitkeep                        # Giữ thư mục trên repository
-```
+**Không dùng cấu hình nguyên bản để chạy trên broker công cộng.** Việc Web không tự kết nối **không** có nghĩa firmware/flow đã bỏ endpoint cũ. Dùng broker cục bộ, flow/profile Node-RED riêng và danh tính thử riêng; không nối vào hệ thống đang vận hành. Không cần thực hiện mục này để đạt 540 test.
 
----
+1. **Chuẩn bị broker riêng trước khi chạy producer.** Chỉ mở các listener thử cần thiết trong mạng cô lập. Web dùng WSS với chứng thư tin cậy; firmware hiện dùng `WiFiClient` + PubSubClient, không mặc nhiên hỗ trợ TLS chỉ bằng cách đổi port. Nếu môi trường bắt buộc TLS đầu cuối cho ESP32 và chưa chứng minh được đường kết nối thích hợp, dừng ở offline. Vai trò trên trang không cấp quyền ở broker.
+2. **Trên bản cấu hình thử của riêng bạn**, đặt Wi-Fi, `MQTT_BROKER`, `MQTT_PORT` và các tuyến ở [`src/config.h`](src/config.h). Giá trị gửi xác thực firmware hiện ở [`src/main.cpp`](src/main.cpp); allowlist đối ứng ở [`auth_service.js`](nodered/functions/auth_service.js) và bản export. Không chép giá trị mẫu thành credential triển khai. Để nguyên dịch vụ/version cũ, ưu tiên **broker khác**. Nếu buộc dùng chung hạ tầng thử, cần namespace, credential và ACL riêng trên broker; đổi nhất quán prefix ở **cả** firmware, subscriptions/wiring Node-RED và bảng tuyến Web. Chỉ đổi hai tệp hoặc đổi token không cách ly topic. Không commit giá trị riêng.
+3. **Node-RED:** mở instance/thư mục người dùng mới, không ghi đè flow đang dùng. Cài palette tương thích các node dashboard đời cũ `ui_*` (node-red-dashboard); import [flow](nodered/flows_smoke_detector.json). **Trước Deploy**, đổi cấu hình MQTT broker trong flow sang broker thử, kiểm cả LWT và tuyến middleware. Nếu chủ động chỉnh nguồn của 12 function trong bản thử, đồng bộ bằng `node nodered/scripts/sync_functions.js --apply` rồi `--check` **trước khi import**; `--apply` ghi file export, không phải lệnh chạy test. Không bật Telegram khi thử mặc định. Thiếu `TELEGRAM_TOKEN` **hoặc** `TELEGRAM_CHAT_ID` thì không gửi HTTP; thông báo đã lọc đi đường cục bộ tới debug của flow, không phải lỗi xác thực trạm.
+4. **Web:** mở [`web/index.html`](web/index.html) trong trình duyệt hoặc phục vụ thư mục `web/` từ máy cục bộ. Ở **Kết nối MQTT**, nhập endpoint WSS đã duyệt. Mở Web/Node-RED và đăng ký các tuyến trước khi khởi động mô phỏng để quan sát liệu dữ liệu sống và ACK có đến đúng trạm.
+5. **Wokwi:** dùng extension/license cục bộ đã có, không đưa license vào repo. Sau khi đã cách ly cấu hình, chạy `pio run -e esp32dev` để **build**, không upload. [`wokwi.toml`](wokwi.toml) trỏ tới `.pio/build/esp32dev/firmware.bin` và `firmware.elf` cùng thư mục (A01); sơ đồ là [`diagram.json`](diagram.json). Chọn **Wokwi: Start Simulator** trong VS Code. Broker thử phải truy cập được từ mạng của mô phỏng qua đường đã cấu hình; `localhost` của máy phát triển không tự động là broker của ESP32 mô phỏng. `esp32dev_a02` và `esp32dev_a03` là hai môi trường build riêng, không phải hai board tự khởi động cùng một cấu hình Wokwi.
 
-## 👥 9. Thông Tin Tác Giả & Bản Quyền
+## Cây tệp trong Git
 
-- **Học phần:** Đồ Án Internet of Things (IoT)
-- **Đề tài:** Hệ thống báo khói cảnh báo sớm - Nhóm 09 (N09) HUIT
-- **Giảng viên hướng dẫn:** Bộ môn IoT / Viễn thông
+Danh sách dưới đây nhóm các tệp cùng thư mục; `git ls-files` cho danh sách từng đường dẫn trong bản clone.
+
+| Vị trí | Tệp được theo dõi |
+|---|---|
+| Gốc | `.gitignore`, `README.md`, `diagram.json`, `main.cpp` (bản tham chiếu ở gốc, không phải entry point PlatformIO), `platformio.ini`, `wokwi.toml` |
+| `src/` | `bounded_net_client.h`, `config.h`, `fsm.cpp`, `fsm.h`, `main.cpp`, `offline_buffer.cpp`, `offline_buffer.h`, `sensors.cpp`, `sensors.h` |
+| `lib/core/` | `backoff.h`, `cmd_parse.h`, `command_v2.h`, `ema_filter.h`, `fsm_core.cpp`, `fsm_core.h`, `health.h`, `mqtt_bounds.h`, `net_bridge.h`, `net_liveness.h`, `netutil.h`, `offline_delivery.h`, `ring_buffer.h`, `thresholds.h` |
+| `nodered/` | `flows_smoke_detector.json` |
+| `nodered/functions/` | `alert_dispatcher.js`, `auth_service.js`, `command_dispatcher.js`, `core_engine.js`, `parse_alarm.js`, `parse_history_sync.js`, `parse_keepalive.js`, `parse_lwt.js`, `parse_status.js`, `parse_telemetry.js`, `scheduler_tick.js`, `ui_dashboard_adapter.js` |
+| `nodered/scripts/` | `sync_functions.js` |
+| `nodered/tests/` | `drift.test.js`, `engine.test.js`, `flow_integration.test.js`, `harness.js`, `mqtt_contract_fixtures.test.js` |
+| `web/` | `app.js`, `index.html`, `style.css`, `util.js` |
+| `web/libs/` | `chart.umd.min.js`, `mqtt.min.js` |
+| `web/tests/` | `direct_dashboard.test.js`, `util.test.js` |
+| `test/` | `test_core.cpp` (Unity native) |
+| `tests/` | `e2e_firmware_bridge.cpp`, `e2e_offline_integration.test.js`, `mqttx_scenario_collection.json` |
+| `tests/fixtures/` | `mqtt_contract_v2_fixtures.json` |
+| `logs/` | `.gitkeep` |
+
+## Phase 5: điều kiện để thử phần cứng
+
+**Chỉ lập kế hoạch bench có kiểm soát.** Kiểm thử offline không chứng nhận độ trễ thật, đầu ra vật lý, bảo mật mạng hay khả năng dùng cho báo cháy thực tế. Reload mất RAM của tab; telemetry chưa có `evac_active`/`boot_id`; Rule 5 chưa phát cursor xác định thứ tự tại nguồn. Không xem SAFE cục bộ, ACK hay reload là bằng chứng đã hết sơ tán.
+
+- [ ] Dùng bench độc lập, nguồn giới hạn dòng và tải giả phù hợp; ghi ID trạm, bản firmware và người có quyền dừng. Không nối hệ thống báo cháy đang hoạt động, không dùng lửa/khói tự tạo.
+- [ ] MQ-2 và DHT22: phân biệt zero thật, lỗi và thiếu mẫu; đối chiếu ngưỡng DAY/NIGHT và việc giữ ALARM khi mất mẫu/kết nối.
+- [ ] Đo thực tế relay/quạt, còi/LEDC và nút độc lập với UI/ACK; ghi thời gian TEST 500 ms, liên động và phục hồi.
+- [ ] Broker cục bộ: thử WSS/TLS, xác minh chứng thư, ACL và vòng đời credential; đo retain, LWT, QoS/duplicate qua reconnect bằng trình duyệt thật.
+- [ ] Đo watchdog, heap/stack, độ trễ vòng lặp, DNS/TCP và backlog history. Dừng nếu không còn quan sát được hoặc đầu ra không khớp; chỉ xem xét triển khai sau duyệt riêng.
