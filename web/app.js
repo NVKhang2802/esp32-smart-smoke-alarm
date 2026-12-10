@@ -1,1984 +1,792 @@
-/**
- * @file app.js
- * @brief SMART FIRE SAFETY PLATFORM - TẦNG 4 APPLICATION JAVASCRIPT
- * @details Kiến trúc Lean & Clean Code:
- *          - Cached DOM Registry qua Proxy (Zero repeated getElementById)
- *          - Multi-Room V1 + V2 MQTT Router (P302/A01, P303/A02, P304/A03)
- *          - Read-Only SCADA Reflection + Rule 5 Cross-Zone Evacuation Display
- *          - Cross-Platform Test Bench (Publishes real Auth/Telemetry/LWT to EMQX)
- */
+/* Direct SCADA reader. No simulated producers or broker requests during page startup. */
+'use strict';
 
-// =============================================================================
-// 1. CONFIGURATION, ROOM CATALOG & RUNTIME STATE
-// =============================================================================
-const CONFIG = {
-  brokerWss: "wss://broker.emqx.io:8084/mqtt",
-  brokerWsBackup: "ws://broker.emqx.io:8083/mqtt",
-  building: "HUIT_A",
-  floor: "F03",
-  authSecretToken: "HUIT_IOT_SECURE_TOKEN_N09",
-  topics: {
-    // V1 Legacy / Single-room compatibility (Primary A01)
-    telemetry: "Nhom09/smoke/telemetry",
-    eventAlarm: "Nhom09/smoke/event/alarm",
-    statusAck: "Nhom09/smoke/status",
-    lwt: "Nhom09/smoke/lwt",
-    cmdFan: "Nhom09/smoke/cmd/fan",
-    cmdBuzzer: "Nhom09/smoke/cmd/buzzer",
-    cmdMode: "Nhom09/smoke/cmd/mode",
-    cmdNight: "Nhom09/smoke/cmd/sensitivity",
-    cmdInjectFault: "Nhom09/smoke/cmd/inject_fault",
-    cmdScheduler: "Nhom09/smoke/cmd/scheduler",
-    historySync: "Nhom09/smoke/history/sync",
-    // V2 Enterprise Multi-Room & Rule 5 Cross-Zone Sync
-    v2AuthReq: "Nhom09/smoke/v2/auth/request",
-    v2AuthResp: "Nhom09/smoke/v2/auth/response/#",
-    v2Telemetry: "Nhom09/smoke/v2/+/+/+/+/telemetry",
-    v2Alarm: "Nhom09/smoke/v2/+/+/+/+/event/alarm",
-    v2Status: "Nhom09/smoke/v2/+/+/+/+/status",
-    v2KeepAlive: "Nhom09/smoke/v2/+/+/+/+/keep_alive",
-    v2CmdAll: "Nhom09/smoke/v2/HUIT_A/F03/+/+/cmd/#"
-  },
-  thresholds: {
-    alarmDay: 400.0,
-    alarmNight: 350.0,
-    safeDay: 300.0,
-    safeNight: 250.0,
-    crossZonePpm: 600.0,
-    overheat: 55.0
-  }
-};
-
-const ROOM_CATALOG = {
-  ESP32_SMOKE_N09_A01: {
-    deviceId: "ESP32_SMOKE_N09_A01",
-    shortName: "ESP32_A01",
-    room: "P302",
-    zoneName: "Phòng Lab IoT",
-    locationLabel: "Tầng 3 - P302 (Lab IoT)",
-    mac: "24:6F:28:AB:CD:10",
-    defaultPpm: 145.2,
-    defaultTemp: 28.4,
-    defaultHum: 62.8,
-    zoneId: "zoneP302",
-    nodeId: "mapNodeA01",
-    badgeId: "mapNodeBadge",
-    metricsId: "zoneP302Metrics",
-    fanMarkerId: "mapFanMarker",
-    fanIconId: "mapFanIcon"
-  },
-  ESP32_SMOKE_N09_A02: {
-    deviceId: "ESP32_SMOKE_N09_A02",
-    shortName: "ESP32_A02",
-    room: "P303",
-    zoneName: "Kho Hóa Chất",
-    locationLabel: "Tầng 3 - P303 (Kho Hóa Chất)",
-    mac: "24:6F:28:AB:CD:20",
-    defaultPpm: 120.0,
-    defaultTemp: 27.5,
-    defaultHum: 58.0,
-    zoneId: "zoneP303",
-    nodeId: "mapNodeA02",
-    badgeId: "mapNodeBadgeA02",
-    metricsId: "zoneP303Metrics",
-    fanMarkerId: "mapFanMarkerA02",
-    fanIconId: "mapFanIconA02"
-  },
-  ESP32_SMOKE_N09_A03: {
-    deviceId: "ESP32_SMOKE_N09_A03",
-    shortName: "ESP32_A03",
-    room: "P304",
-    zoneName: "Khu Vực Bếp",
-    locationLabel: "Tầng 3 - P304 (Khu Vực Bếp)",
-    mac: "24:6F:28:AB:CD:30",
-    defaultPpm: 125.0,
-    defaultTemp: 28.0,
-    defaultHum: 64.0,
-    zoneId: "zoneP304",
-    nodeId: "mapNodeA03",
-    badgeId: "mapNodeBadgeA03",
-    metricsId: "zoneP304Metrics",
-    fanMarkerId: "mapFanMarkerA03",
-    fanIconId: "mapFanIconA03"
-  }
-};
+const protocol = typeof module !== 'undefined' && module.exports ? require('./util') : globalThis.Util;
+const CONFIG = Object.freeze({
+  building: 'HUIT_A', floor: 'F03', watchdogMs: 30000, ackMs: 30000,
+  thresholds: Object.freeze({alarmDay: 400, safeDay: 300, alarmNight: 350, safeNight: 262.5})
+});
+const ROOM_CATALOG = Object.fromEntries([
+  ['01', 'P302', 'Phòng Lab IoT'], ['02', 'P303', 'Kho Hóa Chất'], ['03', 'P304', 'Khu Vực Bếp']
+].map(([n, room, zoneName]) => {
+  const deviceId = 'ESP32_SMOKE_N09_A' + n;
+  return [deviceId, Object.freeze({deviceId, room, zoneName, zoneId: 'zone' + room,
+    badgeId: 'mapNodeBadge' + (n === '01' ? '' : 'A' + n), metricsId: 'zone' + room + 'Metrics',
+    nodeId: 'mapNodeA' + n, fanIconId: 'mapFanIcon' + (n === '01' ? '' : 'A' + n)})];
+}));
 
 function createRoomState(meta) {
-  return {
-    deviceId: meta.deviceId,
-    room: meta.room,
-    zoneName: meta.zoneName,
-    ppm: meta.defaultPpm,
-    temp: meta.defaultTemp,
-    hum: meta.defaultHum,
-    fsmState: "SAFE",
-    cooldownTimer: 0,
-    fanState: false,
-    fanMode: "AUTO",
-    buzzerActive: false,
-    buzzerMuted: false,
-    isMuted: false,
-    muteRemainingSec: 0,
-    evacuating: false,
-    authenticated: false,
-    alarmThreshold: CONFIG.thresholds.alarmDay,
-    safeThreshold: CONFIG.thresholds.safeDay,
-    deviceOnline: true,
-    hasLiveTelemetry: false,
-    lastSeenTime: Date.now(),
-    uptimeCounter: Math.floor(Date.now() / 1000) % 100000,
-    health: {
-      mq2: "OK",
-      dht: "OK",
-      watchdog: "OK",
-      actuator: "OK"
-    },
-    history: {
-      labels: [],
-      ppmData: [],
-      tempData: []
-    }
-  };
+  return {deviceId:meta.deviceId, room:meta.room, status:'UNKNOWN', fsmState:'UNKNOWN', smokeLatched:false,
+    ppm:null, temp:null, hum:null, fanState:null, fanMode:null, buzzerActive:null, buzzerMuted:null,
+    lastSeenTime:null, deviceOnline:false, evacuating:false, evacOrigins:[], evacConfirmed:null, hasLiveTelemetry:false,
+    health:{mq2:'UNKNOWN', dht:'UNKNOWN', watchdog:'UNKNOWN', actuator:'UNKNOWN'},
+    alarmThreshold:null, safeThreshold:null, observedSchedule:null, desiredSchedule:null,
+    confirmedSchedule:null, scheduleStatus:'unconfirmed', commandStatus:'unconfirmed', lastResult:null,
+    history:{labels:[], ppmData:[], tempData:[]}};
 }
-
-function buildInitialRooms() {
-  const rooms = {};
-  Object.values(ROOM_CATALOG).forEach((meta) => {
-    rooms[meta.deviceId] = createRoomState(meta);
-  });
-  return rooms;
-}
-
 const STATE = {
-  // Active room selection (defaults to primary P302 / A01)
-  selectedDeviceId: "ESP32_SMOKE_N09_A01",
-  rooms: buildInitialRooms(),
-
-  // Cross-Zone Rule 5 State (driven by Node-RED CMD-ZONE-EVACUATION)
-  crossZoneEvacuation: {
-    active: false,
-    sourceDeviceId: null,
-    sourceRoom: null,
-    targets: [],
-    triggeredAt: 0
-  },
-
-  // Top-level mirrored fields for the currently selected room
-  ppm: 145.2,
-  temp: 28.4,
-  hum: 62.8,
-  fsmState: "SAFE",
-  cooldownTimer: 0,
-  fanState: false,
-  fanMode: "AUTO",
-  buzzerActive: false,
-  buzzerMuted: false,
-  isMuted: false,
-  muteRemainingSec: 0,
-  sensitivityMode: "DAY",
-  alarmThreshold: 400.0,
-  safeThreshold: 300.0,
-  isConnected: false,
-  deviceOnline: true,
-  lastSeenTime: Date.now(),
-  dataSource: "mqtt", // mqtt | sim
-  userRole: "operator",
-  health: {
-    mq2: "OK",
-    dht: "OK",
-    watchdog: "OK",
-    actuator: "OK"
-  },
-  history: {
-    labels: [],
-    ppmData: [],
-    tempData: []
-  },
-  logs: []
+  selectedDeviceId:'ESP32_SMOKE_N09_A01', rooms:Object.fromEntries(Object.entries(ROOM_CATALOG)
+    .map(([id,m]) => [id,createRoomState(m)])), isConnected:false, userRole:'operator',
+  middlewareStatus:'UNKNOWN', historyBuckets:{}, logs:[],
+  crossZoneEvacuation:{active:false,sourceDeviceIds:[],sourceDeviceId:null,sourceRoom:null,targets:[],triggeredAt:0}
 };
-
-// =============================================================================
-// 2. DOM ELEMENT REGISTRY PROXY (O(1) CACHED LOOKUP)
-// =============================================================================
-const DOM = new Proxy({}, {
-  get(target, id) {
-    if (!target[id]) {
-      target[id] = (typeof document !== "undefined" && document.getElementById)
-        ? document.getElementById(id)
-        : null;
-    }
-    return target[id];
-  }
-});
-
-let mqttClient = null;
-let telemetryChart = null;
-let muteInterval = null;
-let webAudioCtx = null;
-
-// =============================================================================
-// 3. ROOM STATE HELPERS
-// =============================================================================
-function getRoomMeta(deviceId) {
-  return ROOM_CATALOG[deviceId] || {
-    deviceId,
-    shortName: deviceId,
-    room: "P302",
-    zoneName: "Khu vực giám sát",
-    locationLabel: `Tầng 3 - ${deviceId}`,
-    mac: "24:6F:28:AB:CD:10",
-    defaultPpm: 140,
-    defaultTemp: 28,
-    defaultHum: 60
-  };
+// Never copy replay cursors, private network data or pending ID maps into UI projections.
+const privateState = new WeakMap();
+function local(room) {
+  if (!privateState.has(room)) privateState.set(room, {
+    order:{}, mirrors:new Map(), eventIds:new Set(), commandIds:new Set(), pending:new Map(),
+    latest:Object.create(null), intentOrder:0, actuatorProofOrder:{cmd_fan:0,cmd_buzzer:0},
+    topology:null, sensorFault:false, evacOrigins:new Map(), evacSafetyHold:false,
+    lastTelemetryAt:null, lastFanTelemetryAt:null, lastBuzzerTelemetryAt:null, lastScheduleObservedAt:null, scheduleLockedByLive:false, scheduleSession:0,
+    lastAppliedIssuedAt:Object.create(null)
+  });
+  return privateState.get(room);
 }
-
-function getOrCreateRoom(deviceId, roomCode) {
-  const id = deviceId || "ESP32_SMOKE_N09_A01";
-  if (!STATE.rooms[id]) {
-    const meta = getRoomMeta(id);
-    if (roomCode) meta.room = roomCode;
-    STATE.rooms[id] = createRoomState(meta);
-  }
-  return STATE.rooms[id];
-}
-
+const DOM = new Proxy(Object.create(null), {get(cache,id) {
+  if (typeof id !== 'string' || typeof document === 'undefined') return null;
+  return cache[id] || (cache[id] = document.getElementById(id));
+}});
+const text = (id,value) => { const el=DOM[id]; if(el) el.textContent=String(value); };
+const css = (id,value) => { const el=DOM[id]; if(el) el.className=value; };
+const disabled = (id,value) => { const el=DOM[id]; if(el) el.disabled=Boolean(value); };
+const bind = (id,event,fn) => DOM[id]?.addEventListener?.(event,fn);
+const selected = () => STATE.rooms[STATE.selectedDeviceId];
+const measurement = n => Number.isFinite(n) ? String(n) : 'N/A';
+const clock = t => new Date(t).toLocaleTimeString('vi-VN');
+const escapeHtml = protocol.escapeHtml;
+let mqttClient = null, telemetryChart = null;
 function syncSelectedRoomToTopState() {
-  const room = getOrCreateRoom(STATE.selectedDeviceId);
-  STATE.ppm = room.ppm;
-  STATE.temp = room.temp;
-  STATE.hum = room.hum;
-  STATE.fsmState = room.fsmState;
-  STATE.cooldownTimer = room.cooldownTimer;
-  STATE.fanState = room.fanState;
-  STATE.fanMode = room.fanMode;
-  STATE.buzzerActive = room.buzzerActive;
-  STATE.buzzerMuted = room.buzzerMuted;
-  STATE.isMuted = room.isMuted;
-  STATE.muteRemainingSec = room.muteRemainingSec;
-  STATE.alarmThreshold = room.alarmThreshold;
-  STATE.safeThreshold = room.safeThreshold;
-  STATE.deviceOnline = room.deviceOnline;
-  STATE.lastSeenTime = room.lastSeenTime;
-  STATE.health = { ...room.health };
-  STATE.history = room.history;
+  const r = selected();
+  for (const k of ['fsmState','status','smokeLatched','deviceOnline','history','ppm','temp','hum','fanState',
+    'fanMode','buzzerActive','buzzerMuted','alarmThreshold','safeThreshold','lastSeenTime',
+    'desiredSchedule','observedSchedule','confirmedSchedule','scheduleStatus','commandStatus','evacuating','evacConfirmed']) STATE[k] = r[k];
+  STATE.health = {...r.health};
 }
-
-function selectRoom(deviceId) {
-  if (!deviceId) return;
-  getOrCreateRoom(deviceId);
-  STATE.selectedDeviceId = deviceId;
-  syncSelectedRoomToTopState();
-
-  if (DOM.simTargetRoom) {
-    DOM.simTargetRoom.value = deviceId;
-  }
-
-  if (telemetryChart) {
-    telemetryChart.data.labels = STATE.history.labels;
-    telemetryChart.data.datasets[0].data = STATE.history.ppmData;
-    telemetryChart.data.datasets[1].data = STATE.history.tempData;
-    telemetryChart.update("none");
-  }
-
-  updateUiFromState();
+syncSelectedRoomToTopState();
+function selectRoom(id) {
+  if (!Object.hasOwn(ROOM_CATALOG,id)) return false;
+  STATE.selectedDeviceId=id;
+  syncSelectedRoomToTopState(); updateUiFromState(); renderHistory(); refreshChart();
+  return true;
 }
-
-function buildV2Topic(deviceId, suffix) {
-  const meta = getRoomMeta(deviceId);
-  return `Nhom09/smoke/v2/${CONFIG.building}/${CONFIG.floor}/${meta.room}/${meta.deviceId}/${suffix}`;
+function online(r,now) {
+  if (r.status==='OFFLINE') r.fsmState=r.smokeLatched?'ALARM':local(r).sensorFault?'FAULT':'UNKNOWN';
+  r.status='ONLINE'; r.deviceOnline=true; r.lastSeenTime=now; r.health.watchdog='OK';
 }
-
-function parseMqttTopic(topic) {
-  if (typeof topic !== "string") return { version: "unknown", kind: "unknown" };
-  const v2Prefix = "Nhom09/smoke/v2/";
-  if (!topic.startsWith(v2Prefix)) {
-    return { version: "v1", kind: topic };
-  }
-
-  if (topic.startsWith("Nhom09/smoke/v2/auth/response/")) {
-    const parts = topic.slice(v2Prefix.length).split("/");
-    return { version: "v2", kind: "auth_response", deviceId: parts[2] || null };
-  }
-
-  const parts = topic.slice(v2Prefix.length).split("/");
-  if (parts.length >= 5) {
-    return {
-      version: "v2",
-      building: parts[0],
-      floor: parts[1],
-      room: parts[2],
-      deviceId: parts[3],
-      kind: parts.slice(4).join("/")
-    };
-  }
-
-  return { version: "v2", kind: "unknown" };
+function invalidateActuatorProof(r) {
+  const p=local(r);
+  r.evacConfirmed=null; r.health.actuator='UNKNOWN';
+  // The current snapshot expires; a gap is not evidence that a known evacuation ended.
+  // A delayed ACK can still settle its own intent, but not restore evidence from before this gap.
+  p.actuatorProofOrder.cmd_fan=p.actuatorProofOrder.cmd_buzzer=p.intentOrder;
 }
-
-function pushRoomHistory(room, ppm, temp) {
-  const nowStr = new Date().toLocaleTimeString("vi-VN", {
-    hour: "2-digit",
-    minute: "2-digit",
-    second: "2-digit"
-  });
-  room.history.labels.push(nowStr);
-  room.history.ppmData.push(ppm);
-  room.history.tempData.push(temp);
-
-  if (room.history.labels.length > 25) {
-    room.history.labels.shift();
-    room.history.ppmData.shift();
-    room.history.tempData.shift();
-  }
+function invalidateSessionProof(r,now) {
+  invalidateActuatorProof(r);
+  const p=local(r);
+  p.scheduleSession++;
+  p.scheduleLockedByLive=false;
+  p.lastScheduleObservedAt=null;
 }
-
-function seedRoomHistories() {
-  const now = new Date();
-  Object.values(STATE.rooms).forEach((room) => {
-    if (room.history.labels.length > 0) return;
-    for (let i = 10; i >= 0; i--) {
-      const t = new Date(now.getTime() - i * 2000);
-      room.history.labels.push(t.toLocaleTimeString("vi-VN", {
-        hour: "2-digit",
-        minute: "2-digit",
-        second: "2-digit"
-      }));
-      room.history.ppmData.push(Number((room.ppm + (Math.random() - 0.5) * 6).toFixed(1)));
-      room.history.tempData.push(Number((room.temp + (Math.random() - 0.5) * 0.4).toFixed(1)));
-    }
-  });
-  syncSelectedRoomToTopState();
+function offline(r,now=Date.now()) {
+  invalidateSessionProof(r,now);
+  r.status='OFFLINE'; r.deviceOnline=false; r.fsmState='OFFLINE';
+  r.ppm=r.temp=r.hum=r.fanState=r.buzzerActive=r.buzzerMuted=r.fanMode=null; r.hasLiveTelemetry=false;
+  r.health.mq2=local(r).sensorFault?'FAULT':'UNKNOWN'; r.health.dht='UNKNOWN'; r.health.watchdog='OFFLINE';
+  delete local(r).order.rebootCandidate; delete local(r).order.liveBirthAt;
 }
-
-// =============================================================================
-// 4. INITIALIZATION & LIFECYCLE
-// =============================================================================
-if (typeof document !== "undefined" && document.addEventListener) {
-  document.addEventListener("DOMContentLoaded", () => {
-    try { seedRoomHistories(); } catch (e) { console.error("seedRoomHistories error:", e); }
-    try { initClock(); } catch (e) { console.error("initClock error:", e); }
-    try { initChart(); } catch (e) { console.error("initChart error:", e); }
-    try { initMqttClient(); } catch (e) { console.error("initMqttClient error:", e); }
-    try { initEventHandlers(); } catch (e) { console.error("initEventHandlers error:", e); }
-    try { initFaultInjectionHandlers(); } catch (e) { console.error("initFaultInjectionHandlers error:", e); }
-    try { initSimulatorDefaults(); } catch (e) { console.error("initSimulatorDefaults error:", e); }
-
-    try {
-      addAuditLog("SYSTEM", "APPLICATION_STARTED", "Khởi động Web SCADA 3 phòng (P302/P303/P304) đồng bộ MQTT.", "SAFE");
-      updateUiFromState();
-    } catch (e) { console.error("updateUiFromState error:", e); }
-
-    setInterval(heartbeatCheck, 2000);
-  });
+function setOfflineState(deviceId=STATE.selectedDeviceId,now=Date.now()) {
+  const r=STATE.rooms[deviceId]; if (!r) return;
+  offline(r,now); syncSelectedRoomToTopState(); updateUiFromState();
 }
-
-// =============================================================================
-// 5. UNIFIED DOWNLINK DISPATCHER & TEST BENCH PUBLISHER
-// =============================================================================
-function sendDownlinkCommand(topicKey, payload) {
-  const selectedId = STATE.selectedDeviceId || "ESP32_SMOKE_N09_A01";
-  let topic = CONFIG.topics[topicKey] || topicKey;
-
-  // Route per-room fan/buzzer/mode commands to V2 topic when controlling A02/A03
-  if (selectedId !== "ESP32_SMOKE_N09_A01") {
-    const v2SuffixMap = {
-      cmdFan: "cmd/fan",
-      cmdBuzzer: "cmd/buzzer",
-      cmdMode: "cmd/mode"
-    };
-    if (v2SuffixMap[topicKey]) {
-      topic = buildV2Topic(selectedId, v2SuffixMap[topicKey]);
-    }
-  }
-
-  const payloadStr = JSON.stringify(payload);
-  if (mqttClient && STATE.isConnected) {
-    mqttClient.publish(topic, payloadStr, { qos: 1 });
-    console.log(`[MQTT Downlink] ${topic} (QoS 1) -> ${payloadStr}`);
-  } else {
-    console.log(`[Offline Downlink] ${topic} -> ${payloadStr}`);
-    showToast(`Chưa kết nối MQTT: chỉ cập nhật hiển thị cục bộ (${topic.split("/").pop()})`, "warning");
-  }
+function boundedSet(set,key,max) {
+  if (set.has(key)) return false;
+  set.add(key); if (set.size>max) set.delete(set.values().next().value);
+  return true;
 }
-
-function publishCrossPlatformMessage(topic, payloadObj, qos = 1) {
-  const payloadStr = JSON.stringify(payloadObj);
-  if (mqttClient && STATE.isConnected && STATE.dataSource === "mqtt") {
-    mqttClient.publish(topic, payloadStr, { qos });
-    return true;
-  }
+function isMirror(cache,key,now) {
+  for (const [k,t] of cache) if (now<t || now-t>5000) cache.delete(k);
+  if (cache.has(key)) return true;
+  cache.set(key,now);
+  if (cache.size>128) cache.delete(cache.keys().next().value);
   return false;
 }
 
-// =============================================================================
-// 6. MQTT WEBSOCKET CLIENT INTEGRATION
-// =============================================================================
-let attemptedBackup = false;
-let mqttConnectTimer = null;
 
-function initMqttClient() {
-  if (typeof mqtt === "undefined") {
-    console.warn("[MQTT.js] Library not loaded. Running in local preview mode.");
-    if (DOM.connStatusText) DOM.connStatusText.textContent = "Offline Preview (Không có MQTT Lib)";
-    return;
-  }
-
-  const clientId = "WebClient_Smoke_N09_" + Math.random().toString(16).substring(2, 8);
-  const connBadge = DOM.brokerConnBadge;
-  const connText = DOM.connStatusText;
-
-  function connectToBroker(url) {
-    if (connText) connText.textContent = `Đang kết nối (${url.startsWith("wss") ? "WSS :8084" : "WS :8083"})...`;
-
-    try {
-      if (mqttClient) {
-        try { mqttClient.end(true); } catch (err) {}
-      }
-
-      mqttClient = mqtt.connect(url, {
-        clientId,
-        clean: true,
-        connectTimeout: 4000,
-        reconnectPeriod: 5000
-      });
-
-      if (mqttConnectTimer) clearTimeout(mqttConnectTimer);
-      if (url === CONFIG.brokerWss && !attemptedBackup) {
-        mqttConnectTimer = setTimeout(() => {
-          if (!STATE.isConnected && !attemptedBackup) {
-            console.warn("[MQTT] WSS :8084 timeout. Switching to WS backup :8083...");
-            attemptedBackup = true;
-            connectToBroker(CONFIG.brokerWsBackup);
-          }
-        }, 3500);
-      }
-
-      mqttClient.on("connect", () => {
-        if (mqttConnectTimer) clearTimeout(mqttConnectTimer);
-        STATE.isConnected = true;
-        if (connBadge) connBadge.className = "connection-pill connected";
-        if (connText) connText.textContent = `EMQX Online (${url.startsWith("wss") ? "WSS" : "WS"})`;
-        showToast(`Đã kết nối máy chủ MQTT EMQX (${url.startsWith("wss") ? "WSS" : "WS"})`, "success");
-
-        // V1 Subscriptions
-        mqttClient.subscribe(CONFIG.topics.telemetry, { qos: 0 });
-        mqttClient.subscribe(CONFIG.topics.eventAlarm, { qos: 1 });
-        mqttClient.subscribe(CONFIG.topics.statusAck, { qos: 1 });
-        mqttClient.subscribe(CONFIG.topics.lwt, { qos: 1 });
-        if (CONFIG.topics.historySync) mqttClient.subscribe(CONFIG.topics.historySync, { qos: 1 });
-
-        // V2 Multi-Room & Rule 5 Subscriptions
-        mqttClient.subscribe(CONFIG.topics.v2Telemetry, { qos: 0 });
-        mqttClient.subscribe(CONFIG.topics.v2Alarm, { qos: 1 });
-        mqttClient.subscribe(CONFIG.topics.v2Status, { qos: 1 });
-        mqttClient.subscribe(CONFIG.topics.v2KeepAlive, { qos: 0 });
-        mqttClient.subscribe(CONFIG.topics.v2AuthResp, { qos: 1 });
-        mqttClient.subscribe(CONFIG.topics.v2CmdAll, { qos: 1 });
-
-        addAuditLog("INFO", "MQTT_CONNECTED", `Kết nối WebSocket tới ${url} (V1 + V2 Multi-Room) thành công.`, STATE.fsmState);
-      });
-
-      mqttClient.on("message", (topic, message) => {
-        handleIncomingMqtt(topic, message.toString());
-      });
-
-      mqttClient.on("error", (err) => {
-        console.warn(`MQTT connection error on ${url}:`, err);
-        if (!STATE.isConnected && !attemptedBackup && url === CONFIG.brokerWss) {
-          attemptedBackup = true;
-          connectToBroker(CONFIG.brokerWsBackup);
-        } else if (!STATE.isConnected) {
-          if (connBadge) connBadge.className = "connection-pill disconnected";
-          if (connText) connText.textContent = "Mất kết nối Broker";
-        }
-      });
-
-      mqttClient.on("close", () => {
-        if (!attemptedBackup && url === CONFIG.brokerWss && !STATE.isConnected) {
-          attemptedBackup = true;
-          connectToBroker(CONFIG.brokerWsBackup);
-        } else if (STATE.isConnected) {
-          STATE.isConnected = false;
-          if (connBadge) connBadge.className = "connection-pill disconnected";
-          if (connText) connText.textContent = "Mất kết nối";
-        }
-      });
-    } catch (e) {
-      console.warn("MQTT Connect exception:", e);
-      if (!attemptedBackup && url === CONFIG.brokerWss) {
-        attemptedBackup = true;
-        connectToBroker(CONFIG.brokerWsBackup);
-      } else {
-        if (connBadge) connBadge.className = "connection-pill disconnected";
-        if (connText) connText.textContent = "Offline Preview";
+function validAlarmOnset(o) {
+  return !!(o && typeof o === 'object' && !Array.isArray(o) &&
+    (o.source === 'event' || o.source === 'telemetry') &&
+    (o.u === null || (Number.isSafeInteger(o.u) && o.u >= 0)) &&
+    (o.boot === null || (typeof o.boot === 'string' && o.boot.length > 0 && o.boot.length <= 48)) &&
+    (o.seq === null || (typeof o.seq === 'string' && /^(?:0|[1-9][0-9]{0,19})$/.test(o.seq))) &&
+    ((o.boot === null) === (o.seq === null)) &&
+    (o.source !== 'telemetry' || (o.boot === null && o.seq === null)));
+}
+// Keep the ordering rules of the audited Node-RED reader; a Web mirror never emits automatic commands.
+function ordering(NOW) {
+  const uptime = x => x !== null && x !== '' && x !== undefined && Number.isSafeInteger(Number(x)) &&
+    Number(x) >= 0 ? Number(x) : null;
+  const decimal = s => typeof s === 'string' && /^(?:0|[1-9][0-9]{0,19})$/.test(s);
+  const le = (a,b) => a.length !== b.length ? a.length < b.length : a <= b;
+  // Live telemetry has no boot_id; only compare uptime within a continuous observed session.
+  // Event sequence is kept as decimal text. Do not coerce 64-bit identifiers to Number.
+  const clockSlack = 3; // integer-second uptime + transport/scheduler jitter
+  const elapsed = since => Number.isFinite(since) ? Math.max(0,(NOW-since)/1000) : 0;
+  const plausibleBoot = (d,u) => u !== null && u <= elapsed(d.lastLiveAt) + clockSlack;
+  const afterRebase = (d,u) => u === null || !Number.isFinite(d.epochStartUptime) ||
+    u <= d.epochStartUptime + elapsed(d.epochStartAt) + clockSlack;
+  const rebase = (d,u) => {
+    delete d.lastLiveUptime; delete d.eventUptime; delete d.rebootCandidate;
+    if (d.eventBoot) d.retiredBoots = (d.retiredBoots || []).concat(d.eventBoot).slice(-8);
+    delete d.eventBoot; delete d.eventSeq; delete d.lastEventKind; delete d.alarmOnset;
+    delete d.recoveredUptime; delete d.liveBirthAt;
+    if (u !== null) delete d.legacyAlarmFloor;
+    d.epochStartUptime = u; d.epochStartAt = NOW;
+  };
+  // Incident provenance is independent of the last packet's clock and the global replay cursor.
+  const incidentOrder = d => {
+    const onset = validAlarmOnset(d.alarmOnset) ? d.alarmOnset : null;
+    const onsetTagged = !!(onset && onset.source === 'event' &&
+      typeof onset.boot === 'string' && onset.boot.length > 0 && decimal(onset.seq));
+    const onsetHasTime = !!(onset && Number.isFinite(onset.u));
+    const alarmTimeFloor = onsetHasTime ? Math.max(onset.u,
+      Number.isFinite(d.lastLiveUptime) ? d.lastLiveUptime : -1,
+      Number.isFinite(d.legacyAlarmFloor) ? d.legacyAlarmFloor : -1) : -1;
+    return {onset,onsetTagged,onsetHasTime,alarmTimeFloor};
+  };
+  const eventFresh = (d,m) => {
+    const boot = typeof m.bootId === 'string' && m.bootId.length > 0 ? m.bootId : null;
+    const seq = decimal(m.seq) ? m.seq : null;
+    const tagged = !!(boot && seq), u = uptime(m.uptime);
+    if (boot && (d.retiredBoots || []).includes(boot)) return false;
+    // An isolated alarm/fault remains actionable, but an event pair cannot establish a live epoch.
+    if (d.legacyOrderUnknown === true) return m.eventName === 'SMOKE_ALARM' || m.eventName === 'SENSOR_FAULT';
+    const held = d.smokeLatched === true;
+    const {onset,onsetTagged,onsetHasTime,alarmTimeFloor} = incidentOrder(d);
+    const untimed = held && onset && !onsetHasTime;
+    if (held && d.eventBoot && boot && boot !== d.eventBoot) {
+      // Uptime and seq are per boot: even a numerically larger foreign SAFE cannot order this incident.
+      // A fault/onset can report conservative status, but may never rewrite the held incident's evidence.
+      if (u === null || (Number.isFinite(d.lastLiveUptime) && u < d.lastLiveUptime)) return false;
+      if (untimed && onsetTagged && !tagged && m.eventName === 'SMOKE_ALARM')
+        d.alarmOnset = {source:'event',u:null,boot:null,seq:null};
+      return m.eventName === 'SMOKE_ALARM' || m.eventName === 'SENSOR_FAULT';
+    }
+    const sameOnsetSeq = onsetTagged && tagged && boot === onset.boot && !le(seq,onset.seq) &&
+      (!decimal(d.eventSeq) || !le(seq,d.eventSeq));
+    if (m.eventName === 'SMOKE_SAFE') {
+      if (u !== null && u === d.legacyAlarmFloor) return false;
+      if (held && !onsetHasTime && !sameOnsetSeq) return false;
+      if (held && onsetHasTime && (u === null || u < alarmTimeFloor ||
+          (u === alarmTimeFloor && !(sameOnsetSeq && onset.u === u &&
+            d.eventUptime === u && d.lastEventKind === 'SMOKE_ALARM')))) return false;
+    }
+    const lower = u !== null && Number.isFinite(d.lastLiveUptime) && u < d.lastLiveUptime;
+    // Never clear a current alarm on an older recovery, even when it would
+    // be the first event to claim a different boot. Wait for fresh corroboration.
+    if (lower && m.eventName === 'SMOKE_SAFE') return false;
+    const reorder = lower && d.lastLiveUptime - u <= 5;
+    // Telemetry carries no boot_id. Close first-event timestamps are not proof of
+    // reboot. A distinct known boot or a clock-plausible first boot far behind is.
+    const newBoot = tagged && (d.eventBoot ? d.eventBoot !== boot :
+      lower && !reorder && plausibleBoot(d,u));
+    // Another epoch cannot replace a held alarm's watermark with a lower or unknown age.
+    if (newBoot && held &&
+        (lower || (u === null && Number.isFinite(d.lastLiveUptime)))) return false;
+    if (!newBoot) {
+      if (!afterRebase(d,u)) return false;
+      if (tagged && decimal(d.eventSeq) && le(seq,d.eventSeq)) return false;
+      if (lower && !(reorder && m.eventName === 'SMOKE_ALARM' &&
+          !(Number.isFinite(d.recoveredUptime) && u < d.recoveredUptime))) return false;
+      // A legacy recovery with no age cannot supersede timestamped live evidence.
+      if (u === null && m.eventName === 'SMOKE_SAFE' && Number.isFinite(d.lastLiveUptime) &&
+          !(untimed && sameOnsetSeq)) return false;
+    } else {
+      rebase(d,u);
+    }
+    // Never relabel an existing seq with a different, incomplete boot identity.
+    if (boot && (tagged || !decimal(d.eventSeq) || boot === d.eventBoot)) d.eventBoot = boot;
+    if (tagged) d.eventSeq = seq;
+    if (m.eventName === 'SMOKE_ALARM') {
+      const anonymous = {source:'event',u,boot:null,seq:null};
+      // An active pre-3AH context has no per-onset proof. A tied or older tagged
+      // event cannot retroactively identify its latch, even if the global seq moved.
+      const inherited = held && !onset && !newBoot &&
+        (u === null || !Number.isFinite(d.lastLiveUptime) || u <= d.lastLiveUptime);
+      const evidence = tagged && !inherited ? {source:'event',u,boot,seq} : anonymous;
+      if (untimed) {
+        // Only a successor of this exact onset can establish its timestamp. Keep replay dedup separate.
+        if (sameOnsetSeq) d.alarmOnset = evidence;
+        else if (onsetTagged && !tagged) d.alarmOnset = {source:'event',u:null,boot:null,seq:null};
+      } else if (inherited && u === null) d.alarmOnset = anonymous;
+      else if (inherited && Number.isFinite(d.lastLiveUptime) && u < d.lastLiveUptime) {
+        // Keep the absence of proof rather than backdating this context's watermark.
+      } else if (!onset || newBoot || u === null || onset.u === null || u > onset.u) d.alarmOnset = evidence;
+      else if (u === onset.u) {
+        // An untagged event in this second is ambiguous in either arrival order.
+        if (!tagged) d.alarmOnset = anonymous;
+        else if (onset.source !== 'event' || onset.boot === boot) d.alarmOnset = evidence;
       }
     }
+    if (u !== null && !(untimed && m.eventName === 'SMOKE_ALARM' && !sameOnsetSeq)) {
+      if (!Number.isFinite(d.eventUptime) || u >= d.eventUptime) {
+        d.eventUptime = u; d.lastEventKind = m.eventName;
+      }
+      if (!lower || newBoot) { d.lastLiveUptime = u; d.lastLiveAt = NOW; }
+    }
+    return true;
+  };
+  // Without a telemetry boot ID, pacing is corroboration, not proof of provenance.
+  const advancesAtLiveRate = (c,u) => c && u !== null && u > c.u && NOW-c.at >= 1000 &&
+    Math.abs((u-c.u)-elapsed(c.at)) <= 2;
+  // Never let one old low sample plus an unsequenced birth clear an incident.
+  const telemetryFresh = (d,u,keepClock) => {
+    if (!afterRebase(d,u)) return false;
+    if (u === null) return true;
+    if (Number.isFinite(d.lastLiveUptime) && u < d.lastLiveUptime) {
+      if (d.smokeLatched === true || !plausibleBoot(d,u)) return false;
+      const c = d.rebootCandidate;
+      const advancing = advancesAtLiveRate(c,u);
+      const birth = Number.isFinite(d.liveBirthAt) && NOW-d.liveBirthAt <= 15000 &&
+        d.liveBirthAt >= (d.lastLiveAt || 0);
+      if (!birth && !advancing) {
+        if (!c || u !== c.u) { d.rebootCandidate = {u,at:NOW};  }
+        return false;
+      }
+      rebase(d,u);
+    }
+    delete d.rebootCandidate;
+    if (!keepClock) { d.lastLiveUptime = u; d.lastLiveAt = NOW; }
+    return true;
+  };
+  return {incidentOrder,eventFresh,telemetryFresh,uptime};
+}
+
+function noteIncident(r,wasLatched) {
+  if (!wasLatched && r.smokeLatched) {
+    addAuditLog('CRITICAL','SMOKE_ALARM',r.room + ': thiết bị báo động khói.','ALARM');
+    showToast('Báo động khói: ' + r.room,'danger');
   }
-
-  connectToBroker(CONFIG.brokerWss);
 }
-
-function inferFsmStateFromTelemetry(data, room) {
-  if (data.fsm_state) return data.fsm_state;
-  if (data.state) return data.state;
-  if (room.health.mq2 === "FAULT") return "FAULT";
-  if (room.ppm >= room.alarmThreshold) return "ALARM";
-  if (room.ppm >= 250) return "WARNING";
-  return "SAFE";
+const UNKNOWN_ORIGIN='UNKNOWN_ORIGIN';
+function syncEvacRequest(target) {
+  const origins=local(target).evacOrigins;
+  target.evacOrigins=[...origins.keys()].filter(id=>id!==UNKNOWN_ORIGIN).sort();
+  target.evacuating=origins.size>0;
 }
-
-function refreshCrossZoneStatusAfterTelemetry() {
-  const anyCriticalSmoke = Object.values(STATE.rooms).some(
-    (r) => r.ppm >= CONFIG.thresholds.crossZonePpm || r.fsmState === "ALARM"
-  );
-  if (!anyCriticalSmoke && STATE.crossZoneEvacuation.active) {
-    STATE.crossZoneEvacuation = {
-      active: false,
-      sourceDeviceId: null,
-      sourceRoom: null,
-      targets: [],
-      triggeredAt: 0
-    };
-    Object.values(STATE.rooms).forEach((r) => {
-      r.evacuating = false;
+// The parser canonicalizes these uint64s to decimal strings. Never round a sequence to Number.
+const laterSeq=(a,b)=>a.length!==b.length?a.length>b.length:a>b;
+function coversRequest(req,seq,u) {
+  return laterSeq(seq,req.seq) && (req.u===null || u===null || u>=req.u);
+}
+function retireProvenEvac(originId,boot,seq,u) {
+  for (const target of Object.values(STATE.rooms)) {
+    const origins=local(target).evacOrigins, entry=origins.get(originId);
+    const req=entry?.proven.get(boot);
+    if (!req || !coversRequest(req,seq,u)) continue;
+    entry.proven.delete(boot);
+    if (!entry.unproven && !entry.proven.size) origins.delete(originId);
+    syncEvacRequest(target);
+  }
+  updateEvacuation();
+}
+function recover(r,o,u) {
+  if (u!==null) o.recoveredUptime=u;
+  delete o.alarmOnset; r.smokeLatched=false;
+}
+function updateEvacuation() {
+  const targets=Object.values(STATE.rooms).filter(r=>r.evacuating);
+  const allOrigins=new Set();
+  for(const target of targets) for(const id of local(target).evacOrigins.keys()) allOrigins.add(id);
+  const sourceDeviceIds=[...allOrigins].filter(id=>id!==UNKNOWN_ORIGIN).sort();
+  const source=allOrigins.size===1 && sourceDeviceIds.length===1?STATE.rooms[sourceDeviceIds[0]]:null;
+  Object.assign(STATE.crossZoneEvacuation,{active:targets.length>0,sourceDeviceIds,
+    targets:targets.map(r=>r.room),sourceRoom:source?.room??null,sourceDeviceId:source?.deviceId??null});
+}
+function observeSchedule(r,d) {
+  const mode=protocol.observedSchedule(d);
+  if (mode===null) return false;
+  const pair=d.applied_state || d;
+  r.observedSchedule=mode; r.alarmThreshold=pair.alarm_th; r.safeThreshold=pair.safe_th;
+  return true;
+}
+function recordSample(r,now) {
+  if (r.ppm===null && r.temp===null) return;
+  const h=r.history;
+  h.labels.push(clock(now)); h.ppmData.push(r.ppm); h.tempData.push(r.temp);
+  if (h.labels.length>200) for (const list of Object.values(h)) list.shift();
+  if (r.deviceId===STATE.selectedDeviceId) refreshChart();
+}
+function telemetry(r,d,now) {
+  const p=local(r),o=p.order,wasHeld=r.smokeLatched;
+  o.smokeLatched=wasHeld;
+  const {uptime,incidentOrder,telemetryFresh}=ordering(now);
+  const u=uptime(d.uptime_s??d.uptime_sec), {onset,onsetHasTime,alarmTimeFloor}=incidentOrder(o);
+  const state=d.fsm_state, valid=d.mq2_valid===true && Number.isFinite(d.mq2_ppm);
+  const later=onsetHasTime && u!==null && u>alarmTimeFloor;
+  const tied=u!==null && wasHeld && (u===o.lastLiveUptime || u===o.eventUptime);
+  if (['SAFE','COOLDOWN'].includes(state) && (tied || (wasHeld && !later))) return false;
+  const previousTh=r.alarmThreshold??400;
+  const nextTh=protocol.observedSchedule(d)?d.alarm_th:previousTh;
+  const contrary=u!==null && u===o.eventUptime && o.lastEventKind==='SMOKE_SAFE' &&
+    (state==='ALARM' || (valid && (d.mq2_ppm>=previousTh || d.mq2_ppm>=nextTh)));
+  if (contrary) return false;
+  // Match identical V1/V2 measurements without treating UI updates as fresh observations.
+  const key=JSON.stringify(['T',u,state,valid,d.mq2_ppm,d.temp,d.hum,d.dht_valid,d.alarm_th,d.safe_th,
+    d.fan,d.buzzer,d.mode,d.buzzer_muted]);
+  // A slow retained mirror or re-render is not a new measurement, even after the short
+  // transport dedup window or an OFFLINE transition. Without an uptime, consecutive
+  // byte-equivalent projections cannot establish a distinct sample; wait for new evidence.
+  if (p.sampleUptime===u && p.sampleKeys?.has(key)) return false;
+  if (isMirror(p.mirrors,key,now)) return false;
+  if (!telemetryFresh(o,u,wasHeld && onset && !onsetHasTime)) return false;
+  if (p.sampleUptime!==u || !p.sampleKeys) { p.sampleUptime=u; p.sampleKeys=new Set(); }
+  if (u===null) p.sampleKeys.clear();
+  boundedSet(p.sampleKeys,key,128);
+  online(r,now);
+  // Rejected packets and mirrored copies are not new live evidence. An absent field
+  // cannot invalidate an independent command's ACK (buzzer_muted:false is present).
+  p.lastTelemetryAt=now;
+  if (d.fan!=null || d.mode!=null) p.lastFanTelemetryAt=now;
+  if (d.buzzer!=null || d.buzzer_muted!=null) p.lastBuzzerTelemetryAt=now;
+  if (observeSchedule(r,d)) { p.lastScheduleObservedAt=now; p.scheduleLockedByLive=true; }
+  r.hasLiveTelemetry=true;
+  r.ppm=valid?d.mq2_ppm:null; r.temp=d.dht_valid===true?d.temp:null; r.hum=d.dht_valid===true?d.hum:null;
+  p.sensorFault=!valid || state==='FAULT'; r.health.mq2=p.sensorFault?'FAULT':'OK';
+  r.health.dht=d.dht_valid===true?'OK':'FAULT';
+  r.fanState=['ON','OFF'].includes(d.fan)?d.fan==='ON':null;
+  r.buzzerActive=['ON','OFF'].includes(d.buzzer)?d.buzzer==='ON':null;
+  r.buzzerMuted=typeof d.buzzer_muted==='boolean'?d.buzzer_muted:null;
+  r.fanMode=['AUTO','MANUAL'].includes(d.mode)?d.mode:null;
+  const over=valid && r.ppm>=(r.alarmThreshold??400);
+  if (over || state==='ALARM') {
+    if(!wasHeld || (u!==null && onsetHasTime && u>onset.u)) o.alarmOnset={source:'telemetry',u,boot:null,seq:null};
+    r.smokeLatched=true;
+  } else if (wasHeld && later && !tied && valid && ['SAFE','COOLDOWN'].includes(state) &&
+      r.ppm<=(r.safeThreshold??300)) {
+    recover(r,o,u);
+  }
+  r.fsmState=r.smokeLatched?'ALARM':p.sensorFault?'FAULT':state||'UNKNOWN';
+  o.smokeLatched=r.smokeLatched;
+  noteIncident(r,wasHeld); recordSample(r,now); return true;
+}
+function alarm(r,d,now) {
+  const p=local(r),o=p.order,wasHeld=r.smokeLatched;
+  o.smokeLatched=wasHeld;
+  const {eventFresh,uptime}=ordering(now);
+  const name=d.event_type, u=uptime(d.uptime_s??d.uptime_sec);
+  if (d.event_id) {
+    if (!boundedSet(p.eventIds,d.event_id,512)) return false;
+  } else {
+    // Distinct tagged events can share a second even when the optional event_id is absent.
+    const key=d.boot_id && d.seq?['E',name,d.boot_id,d.seq]:['E',name,u,u===null?d.ppm:null];
+    if (isMirror(p.mirrors,JSON.stringify(key),now)) return false;
+  }
+  const event={eventName:name,uptime:u,bootId:d.boot_id,seq:d.seq};
+  const taggedSafe=name==='SMOKE_SAFE' && d.boot_id && d.seq;
+  // The source's live clock and each target's pending request can refer to different boots.
+  // A SAFE rejected by the live clock never changes source presence, samples or its alarm.
+  // With no held source alarm, check the exact foreign request's OWN cursor, not the other boot's uptime.
+  if (!eventFresh(o,event)) {
+    if (!taggedSafe || wasHeld || !o.eventBoot || o.eventBoot===d.boot_id) return false;
+    const fresh=Object.values(STATE.rooms).some(target=>{
+      const req=local(target).evacOrigins.get(r.deviceId)?.proven.get(d.boot_id);
+      return req && coversRequest(req,d.seq,u) && eventFresh({eventBoot:d.boot_id,eventSeq:req.seq},event);
     });
+    if (!fresh) return false;
+    retireProvenEvac(r.deviceId,d.boot_id,d.seq,u); return true;
+  }
+  online(r,now);
+  if(name==='SMOKE_ALARM') { r.smokeLatched=true; r.fsmState='ALARM'; }
+  if(name==='SMOKE_SAFE') {
+    recover(r,o,u);
+    if (taggedSafe) retireProvenEvac(r.deviceId,d.boot_id,d.seq,u);
+    p.sensorFault=false; r.health.mq2=r.ppm===null?'UNKNOWN':'OK';
+    r.fsmState='COOLDOWN';
+  }
+  if(name==='SENSOR_FAULT') {
+    p.sensorFault=true; r.health.mq2='FAULT'; r.ppm=null; r.fsmState=wasHeld?'ALARM':'FAULT';
+  }
+  o.smokeLatched=r.smokeLatched; noteIncident(r,wasHeld); return true;
+}
+function finishIntent(r,p,status,result) {
+  const priv=local(r); priv.pending.delete(p.cmdId);
+  if (priv.latest[p.cmd]!==p.cmdId) return;
+  if(p.cmd==='cmd_scheduler') {
+    r.scheduleStatus=status; if(status==='applied') r.confirmedSchedule=p.action;
+    r.scheduleResult=result;
+  }
+  if(priv.latest.any===p.cmdId) {r.commandStatus=status; r.lastResult=result;}
+}
+function expire(r,now) {
+  for (const p of local(r).pending.values()) if (now>=p.issuedAt+CONFIG.ackMs) {
+    finishIntent(r,p,'unconfirmed','timeout');
   }
 }
-
-function handleIncomingMqtt(topic, payloadStr) {
-  try {
-    const data = JSON.parse(payloadStr);
-    const parsed = parseMqttTopic(topic);
-    const now = Date.now();
-
-    // 1. TELEMETRY (V1 or V2)
-    if (topic === CONFIG.topics.telemetry || parsed.kind === "telemetry") {
-      const deviceId = data.device_id || parsed.deviceId || "ESP32_SMOKE_N09_A01";
-      const room = getOrCreateRoom(deviceId, parsed.room);
-      room.lastSeenTime = now;
-      room.deviceOnline = true;
-      room.hasLiveTelemetry = true;
-      room.health.watchdog = "OK";
-
-      if (data.mq2_ppm !== undefined) room.ppm = (data.mq2_ppm === null) ? 0 : parseFloat(data.mq2_ppm);
-      else if (data.smoke_ppm !== undefined) room.ppm = parseFloat(data.smoke_ppm);
-      else if (data.ppm !== undefined) room.ppm = parseFloat(data.ppm);
-
-      if (data.temp !== undefined) room.temp = parseFloat(data.temp);
-      else if (data.temperature !== undefined) room.temp = parseFloat(data.temperature);
-
-      if (data.hum !== undefined) room.hum = parseFloat(data.hum);
-      else if (data.humidity !== undefined) room.hum = parseFloat(data.humidity);
-
-      if (data.fan !== undefined) room.fanState = (data.fan === "ON" || data.fan === true);
-      if (data.buzzer !== undefined) room.buzzerActive = (data.buzzer === "ON" || data.buzzer === true);
-      if (data.buzzer_muted !== undefined) room.buzzerMuted = Boolean(data.buzzer_muted);
-
-      if (data.alarm_th) room.alarmThreshold = parseFloat(data.alarm_th);
-      if (data.safe_th) room.safeThreshold = parseFloat(data.safe_th);
-
-      if (data.mq2_valid !== undefined) room.health.mq2 = data.mq2_valid ? "OK" : "FAULT";
-      if (data.dht_valid !== undefined) room.health.dht = data.dht_valid ? "OK" : "FAULT";
-
-      room.fsmState = inferFsmStateFromTelemetry(data, room);
-      if (room.ppm >= CONFIG.thresholds.crossZonePpm && room.fsmState === "ALARM") {
-        room.evacuating = false; // Source room is ALARM, not a passive evac target
-      }
-
-      refreshCrossZoneStatusAfterTelemetry();
-      pushRoomHistory(room, room.ppm, room.temp);
-
-      if (deviceId === STATE.selectedDeviceId) {
-        syncSelectedRoomToTopState();
-        if (telemetryChart) telemetryChart.update("none");
-      }
-      updateUiFromState();
-      return;
-    }
-
-    // 2. ALARM EVENT (V1 or V2)
-    if (topic === CONFIG.topics.eventAlarm || parsed.kind === "event/alarm") {
-      const deviceId = data.device_id || parsed.deviceId || "ESP32_SMOKE_N09_A01";
-      const room = getOrCreateRoom(deviceId, parsed.room);
-      room.lastSeenTime = now;
-      room.deviceOnline = true;
-      room.hasLiveTelemetry = true;
-      room.fsmState = "ALARM";
-      room.fanState = true;
-      room.buzzerActive = true;
-      if (data.ppm !== undefined) room.ppm = parseFloat(data.ppm);
-
-      addAuditLog("CRITICAL", data.event || data.event_code || "URGENT_ALARM", `Báo động tại ${room.room} (${deviceId}): PPM=${room.ppm}`, "ALARM");
-      showToast(`BÁO ĐỘNG KHẨN CẤP tại ${room.room} (${deviceId})!`, "danger");
-
-      if (deviceId === STATE.selectedDeviceId) syncSelectedRoomToTopState();
-      updateUiFromState();
-      return;
-    }
-
-    // 3. V2 COMMANDS DISPATCHED BY NODE-RED (RULE 1 / RULE 2 / RULE 5)
-    if (parsed.version === "v2" && parsed.kind && parsed.kind.startsWith("cmd/")) {
-      const deviceId = parsed.deviceId || data.device_id;
-      if (!deviceId) return;
-      const room = getOrCreateRoom(deviceId, parsed.room);
-
-      if (parsed.kind === "cmd/buzzer") {
-        const isEvac = data.cmd_id === "CMD-ZONE-EVACUATION"
-          || (String(data.action).toUpperCase() === "UNMUTE" && String(data.priority).toUpperCase() === "CRITICAL");
-        if (isEvac) {
-          room.evacuating = true;
-          room.buzzerActive = true;
-
-          const sourceRoomObj = Object.values(STATE.rooms).find(
-            (r) => r.deviceId !== deviceId && (r.ppm >= CONFIG.thresholds.crossZonePpm || r.fsmState === "ALARM")
-          );
-          STATE.crossZoneEvacuation.active = true;
-          STATE.crossZoneEvacuation.triggeredAt = now;
-          if (sourceRoomObj) {
-            STATE.crossZoneEvacuation.sourceDeviceId = sourceRoomObj.deviceId;
-            STATE.crossZoneEvacuation.sourceRoom = sourceRoomObj.room;
-          }
-          if (!STATE.crossZoneEvacuation.targets.includes(room.room)) {
-            STATE.crossZoneEvacuation.targets.push(room.room);
-          }
-
-          const safeCmdId = escapeHtml(data.cmd_id || "CMD-ZONE-EVACUATION");
-          const safeTarget = escapeHtml(`${room.room} (${deviceId})`);
-          const srcLabel = escapeHtml(STATE.crossZoneEvacuation.sourceRoom || CONFIG.floor);
-
-          addAuditLog(
-            "CRITICAL",
-            "CROSS_ZONE_EVACUATION",
-            `Rule 5 (Node-RED): Phát ${data.cmd_id || "CMD-ZONE-EVACUATION"} hú còi sơ tán tại ${room.room} (${deviceId}).`,
-            room.fsmState
-          );
-          dispatchTelegramAlert(
-            `🚨 <b>RULE 5: SƠ TÁN LIÊN VÙNG (${srcLabel})</b>\n` +
-            `Lệnh: <code>${safeCmdId}</code>\n` +
-            `Phòng nhận còi: <b>${safeTarget}</b>\n` +
-            `Hành lang Zone F03: <b>ĐANG BÁO ĐỘNG</b>`
-          );
-          showToast(`RULE 5 SƠ TÁN LIÊN VÙNG: Kích hoạt còi ${room.room}!`, "danger");
-          playAlarmAudioBeep();
-        } else if (String(data.action).toUpperCase() === "EVAC_CLEAR") {
-          room.evacuating = false;
-          room.buzzerActive = false;
-        } else if (String(data.action).toUpperCase() === "MUTE") {
-          room.buzzerActive = false;
-          room.isMuted = true;
-        }
-      } else if (parsed.kind === "cmd/fan") {
-        const act = String(data.action || "").toUpperCase();
-        if (act === "ON") room.fanState = true;
-        else if (act === "OFF" && room.fsmState !== "ALARM") room.fanState = false;
-        addAuditLog("INFO", "NODERED_CMD_FAN", `Node-RED lệnh Quạt ${act} tới ${room.room} (${deviceId}) [${data.reason || "AUTO"}].`, room.fsmState);
-      }
-
-      if (deviceId === STATE.selectedDeviceId) syncSelectedRoomToTopState();
-      updateUiFromState();
-      return;
-    }
-
-    // 4. AUTH RESPONSE (V2)
-    if (parsed.kind === "auth_response") {
-      const deviceId = parsed.deviceId || data.device_id;
-      if (deviceId) {
-        const room = getOrCreateRoom(deviceId);
-        if (String(data.status).toUpperCase() === "PASS") {
-          room.authenticated = true;
-          room.deviceOnline = true;
-          room.lastSeenTime = now;
-          addAuditLog("INFO", "AUTH_PASS", `Node-RED xác thực PASS thiết bị ${deviceId} (${room.room}).`, room.fsmState);
-          showToast(`Auth PASS: ${room.room} (${deviceId}) đã vào Fleet Node-RED`, "success");
-        } else {
-          addAuditLog("WARN", "AUTH_REJECTED", `Node-RED từ chối xác thực ${deviceId}.`, room.fsmState);
-        }
-        updateUiFromState();
-      }
-      return;
-    }
-
-    // 5. KEEP-ALIVE (V2)
-    if (parsed.kind === "keep_alive") {
-      const deviceId = data.device_id || parsed.deviceId || "ESP32_SMOKE_N09_A01";
-      const room = getOrCreateRoom(deviceId, parsed.room);
-      room.lastSeenTime = now;
-      room.deviceOnline = true;
-      room.hasLiveTelemetry = true;
-      room.health.watchdog = "OK";
-      if (deviceId === STATE.selectedDeviceId) syncSelectedRoomToTopState();
-      updateUiFromState();
-      return;
-    }
-
-    // 6. STATUS ACK (V1 or V2)
-    if (topic === CONFIG.topics.statusAck || parsed.kind === "status") {
-      const deviceId = data.device_id || parsed.deviceId || "ESP32_SMOKE_N09_A01";
-      const room = getOrCreateRoom(deviceId, parsed.room);
-      room.lastSeenTime = now;
-      room.deviceOnline = true;
-
-      addAuditLog("INFO", "DEVICE_ACK", `Phản hồi từ ${room.room} (${deviceId}): Lệnh ${data.cmd || ""} -> ${data.result || "OK"}`, room.fsmState);
-      showToast(`${room.room}: ${data.cmd || "Lệnh"} -> ${data.result || "Thành công"}`, "success");
-
-      if (data.cmd === "fault_alert") {
-        if (data.detail && data.detail.includes("MQ2")) room.health.mq2 = "FAULT";
-        if (data.detail && data.detail.includes("DHT")) room.health.dht = "FAULT";
-      } else if (data.cmd === "fault_clear" || data.cmd === "fault_recovery") {
-        room.health.mq2 = "OK";
-        room.health.dht = "OK";
-        room.health.actuator = "OK";
-      }
-
-      if (deviceId === STATE.selectedDeviceId) syncSelectedRoomToTopState();
-      updateUiFromState();
-      return;
-    }
-
-    // 7. LWT (V1)
-    if (topic === CONFIG.topics.lwt) {
-      const deviceId = data.device_id || "ESP32_SMOKE_N09_A01";
-      const room = getOrCreateRoom(deviceId);
-      if (String(data.status).toLowerCase() === "offline") {
-        setOfflineState(deviceId);
-      } else {
-        room.deviceOnline = true;
-        room.lastSeenTime = now;
-        room.health.watchdog = "OK";
-        if (room.fsmState === "OFFLINE") room.fsmState = "SAFE";
-        addAuditLog("INFO", "LWT_ONLINE", `Trạm ${room.room} (${deviceId}) đã trực tuyến trở lại.`, room.fsmState);
-        if (deviceId === STATE.selectedDeviceId) syncSelectedRoomToTopState();
-        updateUiFromState();
-      }
-    }
-  } catch (err) {
-    console.debug("Non-JSON or raw payload received:", payloadStr);
+function registerIntent(r,d,now) {
+  const p=local(r);
+  expire(r,now);
+  if (!d.cmd_id || !boundedSet(p.commandIds,d.cmd_id,512)) return false;
+  const cmd=d.cmd, action=cmd==='cmd_scheduler'?d.mode:d.action;
+  // Only schedule selection supersedes the former intent. Actuators may have overlapping producers.
+  if(cmd==='cmd_scheduler') p.pending.delete(p.latest[cmd]);
+  // At most 32 pending entries per station. Preserve the single scheduler slot until its own deadline.
+  if(p.pending.size>=32) for(const oldest of p.pending.values()) {
+    if(oldest.cmd!=='cmd_scheduler') { finishIntent(r,oldest,'unconfirmed','queue_full'); break; }
   }
+  p.pending.set(d.cmd_id,{deviceId:r.deviceId,cmd,cmdId:d.cmd_id,action,issuedAt:now,scheduleSession:p.scheduleSession,
+    sourceMode:d.source_mode??null,cmdClass:d.cmd_class??null,originDeviceId:d.origin_device_id??null,order:++p.intentOrder});
+  p.latest[cmd]=p.latest.any=d.cmd_id;
+  r.commandStatus='pending'; r.lastResult=null;
+  if (cmd==='cmd_scheduler') {r.desiredSchedule=action; r.scheduleStatus='pending'; r.scheduleResult=null;}
+  return true;
 }
-
-// =============================================================================
-// 7. WATCHDOG & OFFLINE STATE
-// =============================================================================
-function setOfflineState(deviceId = STATE.selectedDeviceId) {
-  const id = deviceId || STATE.selectedDeviceId || "ESP32_SMOKE_N09_A01";
-  const room = getOrCreateRoom(id);
-  room.deviceOnline = false;
-  room.fsmState = "OFFLINE";
-  room.health.watchdog = "TIMEOUT";
-
-  if (id === STATE.selectedDeviceId) {
-    STATE.deviceOnline = false;
-    STATE.fsmState = "OFFLINE";
-    STATE.health.watchdog = "TIMEOUT";
-  }
-
-  addAuditLog("CRITICAL", "HEARTBEAT_TIMEOUT", `Mất kết nối với trạm ${room.room} (${id}) (Watchdog / LWT).`, "OFFLINE");
-  showToast(`Cảnh báo: Trạm ${room.room} (${id}) mất kết nối!`, "danger");
-  updateUiFromState();
-}
-
-function heartbeatCheck() {
-  if (STATE.dataSource !== "mqtt") return;
-  const now = Date.now();
-  Object.values(STATE.rooms).forEach((room) => {
-    if (room.hasLiveTelemetry && room.deviceOnline && (now - room.lastSeenTime > 15000)) {
-      setOfflineState(room.deviceId);
+function command(r,d,now) {
+  if (!registerIntent(r,d,now)) return false;
+  if(d.evacuating===true && d.cmd==='cmd_buzzer' && d.cmd_class==='CMD-ZONE-EVACUATION' &&
+      d.origin_device_id!==r.deviceId) {
+    const origins=local(r).evacOrigins, key=d.origin_device_id||UNKNOWN_ORIGIN;
+    const entry=origins.get(key) || {unproven:false,proven:new Map()};
+    origins.set(key,entry);
+    if (d.origin_device_id && d.origin_boot_id && d.origin_seq) {
+      const prev=entry.proven.get(d.origin_boot_id), seq=d.origin_seq, u=d.origin_uptime_s??null;
+      entry.proven.set(d.origin_boot_id,{
+        seq:prev && !laterSeq(seq,prev.seq)?prev.seq:seq,
+        u:prev?.u!=null && (u===null || prev.u>u)?prev.u:u
+      });
+    } else {
+      // A later tagged request cannot identify or retire an earlier untagged one.
+      entry.unproven=true;
     }
-  });
-}
-
-// =============================================================================
-// 8. ROLE-BASED ACCESS CONTROL (RBAC)
-// =============================================================================
-function checkRolePermission(requiredRole, actionDescription) {
-  const currentRole = STATE.userRole;
-
-  if (requiredRole === "admin" && currentRole !== "admin") {
-    showToast(`Từ chối quyền: Cần tài khoản [Quản trị viên] để ${actionDescription}.`, "danger");
-    return false;
-  }
-  if (requiredRole === "operator" && currentRole === "viewer") {
-    showToast(`Từ chối quyền: Người dân (Viewer) chỉ có quyền giám sát, không được ${actionDescription}.`, "danger");
-    return false;
+    syncEvacRequest(r); updateEvacuation();
+    STATE.crossZoneEvacuation.triggeredAt=now;
+    addAuditLog('CRITICAL','CROSS_ZONE_EVACUATION','Rule 5: yêu cầu sơ tán ' + r.room + '.',r.fsmState);
+    showToast('Rule 5: yêu cầu sơ tán ' + r.room,'danger');
+    localAlert('Rule 5: yêu cầu sơ tán ' + r.room);
   }
   return true;
 }
-
-// =============================================================================
-// 9. UI UPDATE & MULTI-ROOM FLOORPLAN RENDERING ENGINE
-// =============================================================================
-function getBadgeStyling(stateName, isEvacuating) {
-  if (isEvacuating && stateName !== "ALARM") {
-    return { text: "EVAC", bg: "#fff7ed", color: "#ea580c", border: "#fed7aa", zoneCls: "zone-evac", nodeCls: "sensor-node node-hazard" };
+function statusAck(r,d,now) {
+  const priv=local(r);
+  if (d.cmd==='system' && d.detail==='AUTH_PASS' && d.result==='ACCEPTED') {
+    // A clockless bootstrap snapshot cannot replace live schedule evidence in this session.
+    if (priv.scheduleLockedByLive) return false;
+    const ok=observeSchedule(r,d);
+    if (ok) priv.lastScheduleObservedAt=now;
+    return ok;
   }
-  switch (stateName) {
-    case "ALARM":
-      return { text: "ALARM", bg: "#fef2f2", color: "#dc2626", border: "#fecaca", zoneCls: "zone-alarm", nodeCls: "sensor-node node-hazard" };
-    case "WARNING":
-      return { text: "WARN", bg: "#fffbeb", color: "#d97706", border: "#fde68a", zoneCls: "zone-warning", nodeCls: "sensor-node node-live" };
-    case "COOLDOWN":
-      return { text: "COOLDOWN", bg: "#f0f9ff", color: "#0284c7", border: "#bae6fd", zoneCls: "zone-cooldown", nodeCls: "sensor-node node-live" };
-    case "FAULT":
-      return { text: "FAULT", bg: "#f5f3ff", color: "#7c3aed", border: "#ddd6fe", zoneCls: "zone-fault", nodeCls: "sensor-node node-hazard" };
-    case "OFFLINE":
-      return { text: "OFFLINE", bg: "#f1f5f9", color: "#64748b", border: "#cbd5e1", zoneCls: "zone-offline", nodeCls: "sensor-node node-normal" };
-    default:
-      return { text: "SAFE", bg: "#ecfdf5", color: "#059669", border: "#a7f3d0", zoneCls: "", nodeCls: "sensor-node node-live" };
-  }
-}
-
-function renderFloorplanRooms() {
-  const selectedId = STATE.selectedDeviceId || "ESP32_SMOKE_N09_A01";
-  const activeRoom = getOrCreateRoom(selectedId);
-  // Keep selected room's badge aligned if unit test mutated STATE.fsmState directly
-  const effectiveSelectedState = STATE.fsmState;
-
-  Object.values(ROOM_CATALOG).forEach((meta) => {
-    const room = getOrCreateRoom(meta.deviceId);
-    const displayState = (meta.deviceId === selectedId) ? effectiveSelectedState : room.fsmState;
-    const displayPpm = (meta.deviceId === selectedId) ? STATE.ppm : room.ppm;
-    const displayTemp = (meta.deviceId === selectedId) ? STATE.temp : room.temp;
-    const displayFan = (meta.deviceId === selectedId) ? STATE.fanState : room.fanState;
-
-    const style = getBadgeStyling(displayState, room.evacuating);
-
-    const zoneEl = DOM[meta.zoneId];
-    if (zoneEl) {
-      const baseCls = `floor-zone zone-${meta.room.toLowerCase()}`;
-      const selectedCls = (meta.deviceId === selectedId) ? " active-focus selected-room" : "";
-      const stateCls = style.zoneCls ? ` ${style.zoneCls}` : "";
-      zoneEl.className = `${baseCls}${selectedCls}${stateCls}`;
-    }
-
-    const nodeEl = DOM[meta.nodeId];
-    if (nodeEl) {
-      nodeEl.className = style.nodeCls;
-    }
-
-    const badgeEl = DOM[meta.badgeId];
-    if (badgeEl) {
-      badgeEl.textContent = style.text;
-      badgeEl.style.background = style.bg;
-      badgeEl.style.color = style.color;
-      badgeEl.style.borderColor = style.border;
-    }
-
-    const metricsEl = DOM[meta.metricsId];
-    if (metricsEl) {
-      metricsEl.textContent = `${Number(displayPpm).toFixed(1)} PPM • ${Number(displayTemp).toFixed(1)}°C`;
-    }
-
-    const fanIconEl = DOM[meta.fanIconId];
-    if (fanIconEl && fanIconEl.classList) {
-      if (displayFan) fanIconEl.classList.add("fan-spinning");
-      else fanIconEl.classList.remove("fan-spinning");
-    }
-  });
-
-  // Corridor & Overall Zone Status Badge
-  const alarmRooms = Object.values(STATE.rooms).filter((r) =>
-    (r.deviceId === selectedId ? effectiveSelectedState : r.fsmState) === "ALARM"
-  );
-  const evacActive = STATE.crossZoneEvacuation.active;
-
-  if (DOM.zoneCorridor && DOM.mapSirenMarker && DOM.corridorSirenStatus) {
-    if (evacActive) {
-      DOM.zoneCorridor.className = "floor-zone zone-corridor evacuation-active";
-      DOM.mapSirenMarker.className = "actuator-marker siren-marker siren-active";
-      const srcRoom = STATE.crossZoneEvacuation.sourceRoom || "F03";
-      const targets = STATE.crossZoneEvacuation.targets.length
-        ? STATE.crossZoneEvacuation.targets.join(", ")
-        : "Toàn tầng F03";
-      DOM.corridorSirenStatus.textContent = `RULE 5 SƠ TÁN LIÊN VÙNG (${srcRoom} -> HÚ CÒI ${targets})`;
-    } else {
-      DOM.zoneCorridor.className = "floor-zone zone-corridor";
-      DOM.mapSirenMarker.className = "actuator-marker siren-marker";
-      DOM.corridorSirenStatus.textContent = "Còi Liên vùng Zone F03: Sẵn sàng";
-    }
-  }
-
-  if (DOM.zoneOverallStatus) {
-    if (evacActive) {
-      const srcRoom = STATE.crossZoneEvacuation.sourceRoom || activeRoom.room;
-      DOM.zoneOverallStatus.innerHTML = `<span class="dot"></span> SƠ TÁN LIÊN VÙNG TẦNG F03 (NGUỒN ${escapeHtml(srcRoom)})`;
-      DOM.zoneOverallStatus.style.background = "#fef2f2";
-      DOM.zoneOverallStatus.style.color = "var(--scada-alarm)";
-    } else if (alarmRooms.length > 0) {
-      const roomList = alarmRooms.map((r) => escapeHtml(r.room)).join(", ");
-      DOM.zoneOverallStatus.innerHTML = `<span class="dot"></span> CẢNH BÁO CHÁY PHÒNG ${roomList}`;
-      DOM.zoneOverallStatus.style.background = "#fef2f2";
-      DOM.zoneOverallStatus.style.color = "var(--scada-alarm)";
-    } else if (effectiveSelectedState === "COOLDOWN") {
-      DOM.zoneOverallStatus.innerHTML = `<span class="dot"></span> Đang xả khói ${escapeHtml(activeRoom.room)}`;
-      DOM.zoneOverallStatus.style.background = "#f0f9ff";
-      DOM.zoneOverallStatus.style.color = "var(--scada-cooldown)";
-    } else {
-      DOM.zoneOverallStatus.innerHTML = '<span class="dot"></span> Toàn sàn Bình thường';
-      DOM.zoneOverallStatus.style.background = "#ecfdf5";
-      DOM.zoneOverallStatus.style.color = "var(--scada-safe)";
-    }
-  }
-}
-
-function updateUiFromState() {
-  const selectedMeta = getRoomMeta(STATE.selectedDeviceId || "ESP32_SMOKE_N09_A01");
-
-  // 0. Selected Station Header KPIs
-  if (DOM.valDeviceId) DOM.valDeviceId.textContent = selectedMeta.deviceId;
-  if (DOM.valDeviceLocation) DOM.valDeviceLocation.textContent = selectedMeta.locationLabel;
-
-  // 1. KPI Numbers & Visual Progress Bars
-  if (DOM.valSmokePpm) DOM.valSmokePpm.textContent = STATE.ppm.toFixed(1);
-  if (DOM.valTemp) DOM.valTemp.textContent = STATE.temp.toFixed(1);
-  if (DOM.valHum) DOM.valHum.textContent = STATE.hum.toFixed(1);
-
-  const smokePercent = Math.min(100, (STATE.ppm / 800) * 100);
-  if (DOM.barSmoke) DOM.barSmoke.style.width = smokePercent + "%";
-
-  const tempPercent = Math.min(100, (STATE.temp / 80) * 100);
-  if (DOM.barTemp) DOM.barTemp.style.width = tempPercent + "%";
-
-  const humPercent = Math.min(100, STATE.hum);
-  if (DOM.barHum) DOM.barHum.style.width = humPercent + "%";
-
-  // Smoke KPI Styling
-  if (DOM.kpiSmoke && DOM.tagSmoke) {
-    DOM.kpiSmoke.className = "kpi-card glass-panel";
-    if (STATE.ppm >= STATE.alarmThreshold) {
-      DOM.kpiSmoke.classList.add("kpi-alarm");
-      DOM.tagSmoke.className = "kpi-tag danger";
-      DOM.tagSmoke.textContent = "Báo động Đỏ";
-    } else if (STATE.ppm >= 250) {
-      DOM.kpiSmoke.classList.add("kpi-warn");
-      DOM.tagSmoke.className = "kpi-tag warn";
-      DOM.tagSmoke.textContent = "Cảnh giác Vàng";
-    } else {
-      DOM.tagSmoke.className = "kpi-tag normal";
-      DOM.tagSmoke.textContent = "Bình thường";
-    }
-  }
-
-  // 2. FSM Header Chip & Alarm Banner
-  if (DOM.fsmChip && DOM.alarmBanner) {
-    DOM.fsmChip.className = "fsm-status-chip";
-    DOM.alarmBanner.className = "alarm-banner";
-
-    if (STATE.crossZoneEvacuation.active && STATE.fsmState !== "ALARM") {
-      DOM.fsmChip.classList.add("state-alarm");
-      if (DOM.fsmStatusText) DOM.fsmStatusText.textContent = `SƠ TÁN LIÊN VÙNG (${selectedMeta.room})`;
-      DOM.alarmBanner.classList.add("active", "banner-alarm");
-      if (DOM.bannerTitle) DOM.bannerTitle.textContent = "RULE 5: LỆNH SƠ TÁN KHẨN CẤP LIÊN VÙNG TẦNG F03!";
-      if (DOM.bannerDesc) {
-        DOM.bannerDesc.textContent = `Phát hiện cháy lớn (>= 600 PPM) tại ${STATE.crossZoneEvacuation.sourceRoom || "tầng F03"}. Node-RED đã kích hoạt còi sơ tán tại ${selectedMeta.room}.`;
+  expire(r,now);
+  const p=priv.pending.get(d.cmd_id);
+  if (!p) return false;
+  const outcome=protocol.classifyAck(p,d,now);
+  if (!['applied','rejected'].includes(outcome)) return false;
+  finishIntent(r,p,outcome,d.result);
+  if (outcome==='applied') {
+    const previous=priv.lastAppliedIssuedAt[p.cmd]??-1;
+    if (p.cmd!=='cmd_scheduler') priv.lastAppliedIssuedAt[p.cmd]=Math.max(previous,p.issuedAt);
+    // ACK contains a cached snapshot, not its application time. A same-ms telemetry
+    // observation wins; an exact match can still settle the command independently.
+    const newerThan=sampleAt=>p.issuedAt>(sampleAt??-1) && p.issuedAt>=previous;
+    if (p.cmd==='cmd_scheduler') {
+      // An old ACK settles its command above, but cannot speak for this session's schedule.
+      if (r.status!=='OFFLINE' && p.scheduleSession===priv.scheduleSession) {
+        priv.lastAppliedIssuedAt.cmd_scheduler=Math.max(previous,p.issuedAt);
+        if (newerThan(priv.lastScheduleObservedAt) && observeSchedule(r,d))
+          priv.lastScheduleObservedAt=Math.max(priv.lastScheduleObservedAt??-1,now);
+        priv.scheduleLockedByLive=true;
       }
-    } else {
-      switch (STATE.fsmState) {
-        case "FAULT":
-          DOM.fsmChip.classList.add("state-fault");
-          if (DOM.fsmStatusText) DOM.fsmStatusText.textContent = "SỰ CỐ PHẦN CỨNG (FAULT)";
-          DOM.alarmBanner.classList.add("active", "banner-alarm");
-          if (DOM.bannerTitle) DOM.bannerTitle.textContent = `SỰ CỐ BẤT THƯỜNG TẠI ${selectedMeta.room}: HỎNG CẢM BIẾN / LỖI CHẤP HÀNH`;
-          if (DOM.bannerDesc) DOM.bannerDesc.textContent = "Hệ thống tự động kích hoạt Fail-Safe Mode: duy trì quạt thông gió an toàn, ngắt còi hú tránh hoảng loạn.";
-          break;
-
-        case "SAFE":
-          DOM.fsmChip.classList.add("state-safe");
-          if (DOM.fsmStatusText) DOM.fsmStatusText.textContent = "AN TOÀN (SAFE)";
-          DOM.alarmBanner.classList.remove("active");
-          break;
-
-        case "WARNING":
-          DOM.fsmChip.classList.add("state-warning");
-          if (DOM.fsmStatusText) DOM.fsmStatusText.textContent = "CẢNH GIÁC (WARNING)";
-          DOM.alarmBanner.classList.add("active", "banner-warning");
-          if (DOM.bannerTitle) DOM.bannerTitle.textContent = `CẢNH BÁO MỨC ĐỘ VÀNG TẠI ${selectedMeta.room}: KHÓI TĂNG NHẸ`;
-          if (DOM.bannerDesc) DOM.bannerDesc.textContent = `Nồng độ khói hiện tại ${STATE.ppm.toFixed(1)} PPM. Đang theo dõi chặt chẽ.`;
-          break;
-
-        case "ALARM":
-          DOM.fsmChip.classList.add("state-alarm");
-          if (DOM.fsmStatusText) DOM.fsmStatusText.textContent = "BÁO ĐỘNG ĐỎ (ALARM)";
-          DOM.alarmBanner.classList.add("active", "banner-alarm");
-          if (DOM.bannerTitle) DOM.bannerTitle.textContent = `BÁO ĐỘNG HỎA HOẠN TẠI ${selectedMeta.room}: KHÓI VƯỢT NGƯỠNG NGUY CẤP!`;
-          if (DOM.bannerDesc) DOM.bannerDesc.textContent = `Nồng độ khói ${STATE.ppm.toFixed(1)} PPM >= ${STATE.alarmThreshold} PPM. Quạt hút đang chạy tối đa, còi hú cảnh báo.`;
-          break;
-
-        case "COOLDOWN":
-          DOM.fsmChip.classList.add("state-cooldown");
-          if (DOM.fsmStatusText) DOM.fsmStatusText.textContent = `LÀM MÁT (${STATE.cooldownTimer}s)`;
-          DOM.alarmBanner.classList.add("active", "banner-cooldown");
-          if (DOM.bannerTitle) DOM.bannerTitle.textContent = `ĐANG LÀM MÁT & XẢ KHÓI TỒN DƯ (${selectedMeta.room})`;
-          if (DOM.bannerDesc) DOM.bannerDesc.textContent = "Khói đã giảm. Duy trì quạt chạy thêm 30 giây chống hiện tượng rơ-le nhảy loạn.";
-          break;
-
-        case "OFFLINE":
-          DOM.fsmChip.classList.add("state-offline");
-          if (DOM.fsmStatusText) DOM.fsmStatusText.textContent = "MẤT KẾT NỐI (OFFLINE)";
-          DOM.alarmBanner.classList.add("active", "banner-warning");
-          if (DOM.bannerTitle) DOM.bannerTitle.textContent = `MẤT TÍN HIỆU CẢM BIẾN TỪ TRẠM ${selectedMeta.room}`;
-          if (DOM.bannerDesc) DOM.bannerDesc.textContent = `Không nhận được gói tin nhịp tim Keep-Alive. Kiểm tra nguồn và mạng Wi-Fi của trạm ${selectedMeta.room}.`;
-          break;
+    } else if (r.status!=='OFFLINE' && p.order>priv.actuatorProofOrder[p.cmd]) {
+      // The insertion-order fence handles equal-time ACKs and proofs from before an offline gap.
+      priv.actuatorProofOrder[p.cmd]=p.order; r.health.actuator='ACK';
+      const a=d.applied_state;
+      if (r.status==='ONLINE' && p.cmd==='cmd_fan' && newerThan(priv.lastFanTelemetryAt)) {
+        if (a.fan!==null) r.fanState=a.fan==='ON';
+        r.fanMode=a.mode;
       }
-    }
-  }
-
-  // 3. Actuator Controls UI
-  if (DOM.lblFanMode) DOM.lblFanMode.textContent = STATE.fanMode === "AUTO" ? "TỰ ĐỘNG (AUTO)" : "THỦ CÔNG (MANUAL)";
-  if (DOM.fanTopicSub) {
-    DOM.fanTopicSub.textContent = (selectedMeta.deviceId === "ESP32_SMOKE_N09_A01")
-      ? CONFIG.topics.cmdFan
-      : buildV2Topic(selectedMeta.deviceId, "cmd/fan");
-  }
-
-  if (DOM.badgeFanState && DOM.fanStatusIcon) {
-    if (STATE.fanState) {
-      DOM.badgeFanState.className = "act-state-badge on";
-      DOM.badgeFanState.textContent = "ĐANG BẬT (ON)";
-      DOM.fanStatusIcon.classList.add("fan-spinning");
-    } else {
-      DOM.badgeFanState.className = "act-state-badge off";
-      DOM.badgeFanState.textContent = "ĐANG TẮT (OFF)";
-      DOM.fanStatusIcon.classList.remove("fan-spinning");
-    }
-  }
-
-  if (DOM.badgeBuzzerState && DOM.lblBuzzerDesc) {
-    const selectedRoom = getOrCreateRoom(selectedMeta.deviceId);
-    if (STATE.isMuted) {
-      DOM.badgeBuzzerState.className = "act-state-badge off";
-      DOM.badgeBuzzerState.textContent = `TẮT TIẾNG (${STATE.muteRemainingSec}s)`;
-      DOM.lblBuzzerDesc.textContent = `Đã tạm ngắt tiếng còi trong ${STATE.muteRemainingSec} giây.`;
-    } else if (STATE.buzzerActive || selectedRoom.evacuating) {
-      DOM.badgeBuzzerState.className = "act-state-badge alert";
-      DOM.badgeBuzzerState.textContent = selectedRoom.evacuating ? "HÚ CÒI SƠ TÁN" : "ĐANG HÚ CÒI";
-      DOM.lblBuzzerDesc.textContent = selectedRoom.evacuating
-        ? "Đang phát còi sơ tán liên vùng theo lệnh Rule 5 từ Node-RED!"
-        : "Còi hú khẩn cấp đang phát âm thanh cảnh báo!";
-    } else {
-      DOM.badgeBuzzerState.className = "act-state-badge off";
-      DOM.badgeBuzzerState.textContent = "IM LẶNG";
-      DOM.lblBuzzerDesc.textContent = "Còi sẵn sàng tự động phản ứng khi khói >= ngưỡng.";
-    }
-  }
-
-  // Safety Interlock UI: disable Fan OFF and Buzzer MUTE during ALARM
-  const isAlarmState = (STATE.fsmState === "ALARM");
-  if (DOM.btnFanOff) DOM.btnFanOff.disabled = isAlarmState;
-  if (DOM.btnBuzzerMute) DOM.btnBuzzerMute.disabled = isAlarmState;
-  if (DOM.btnBannerMute) DOM.btnBannerMute.disabled = isAlarmState;
-
-  // 4. Sensitivity Scheduler Toggle
-  if (DOM.badgeNightState && DOM.lblThresholdDesc && DOM.kpiThreshold) {
-    if (STATE.sensitivityMode === "NIGHT") {
-      DOM.badgeNightState.className = "act-state-badge mode-night";
-      DOM.badgeNightState.textContent = "CHẾ ĐỘ ĐÊM (350 PPM)";
-      DOM.lblThresholdDesc.textContent = "350 PPM (Tăng độ nhạy ban đêm)";
-      DOM.kpiThreshold.textContent = "350.0 PPM";
-      STATE.alarmThreshold = CONFIG.thresholds.alarmNight;
-      if (DOM.btnModeNight) DOM.btnModeNight.classList.add("active");
-      if (DOM.btnModeDay) DOM.btnModeDay.classList.remove("active");
-    } else {
-      DOM.badgeNightState.className = "act-state-badge mode-day";
-      DOM.badgeNightState.textContent = "CHẾ ĐỘ NGÀY (400 PPM)";
-      DOM.lblThresholdDesc.textContent = "400 PPM (Tiêu chuẩn ban ngày)";
-      DOM.kpiThreshold.textContent = "400.0 PPM";
-      STATE.alarmThreshold = CONFIG.thresholds.alarmDay;
-      if (DOM.btnModeDay) DOM.btnModeDay.classList.add("active");
-      if (DOM.btnModeNight) DOM.btnModeNight.classList.remove("active");
-    }
-  }
-
-  // 5. Multi-Room Floorplan Map
-  renderFloorplanRooms();
-
-  // 6. Diagnostic Health Matrix
-  if (DOM.healthMq2Status) {
-    DOM.healthMq2Status.className = STATE.health.mq2 === "OK" ? "health-val ok" : "health-val fault";
-    DOM.healthMq2Status.textContent = STATE.health.mq2 === "OK" ? "● ADC BÌNH THƯỜNG" : "● ĐỨT DÂY / OUT-OF-RANGE";
-  }
-  if (DOM.healthDhtStatus) {
-    DOM.healthDhtStatus.className = STATE.health.dht === "OK" ? "health-val ok" : "health-val fault";
-    DOM.healthDhtStatus.textContent = STATE.health.dht === "OK" ? "● 1-WIRE KẾT NỐI" : "● LỖI READ TIMEOUT / NaN";
-  }
-  if (DOM.healthWatchdogStatus) {
-    DOM.healthWatchdogStatus.className = STATE.health.watchdog === "OK" ? "health-val ok" : "health-val fault";
-    DOM.healthWatchdogStatus.textContent = STATE.health.watchdog === "OK" ? "● PING 10s (ALIVE)" : "● TIMEOUT > 15s (OFFLINE)";
-  }
-  if (DOM.healthActuatorStatus) {
-    DOM.healthActuatorStatus.className = STATE.health.actuator === "OK" ? "health-val ok" : "health-val fault";
-    DOM.healthActuatorStatus.textContent = STATE.health.actuator === "OK" ? "● PHẢN HỒI ACK" : "● KẸT RƠ-LE / TIMEOUT";
-  }
-
-  // 7. Simulator Test Bench Sync
-  const simId = (DOM.simTargetRoom && DOM.simTargetRoom.value) || selectedMeta.deviceId;
-  const simRoom = getOrCreateRoom(simId);
-  if (DOM.simLblSmoke) DOM.simLblSmoke.textContent = simRoom.ppm.toFixed(1) + " PPM";
-  if (DOM.simSliderSmoke) DOM.simSliderSmoke.value = Math.round(simRoom.ppm);
-  if (DOM.simLblTemp) DOM.simLblTemp.textContent = simRoom.temp.toFixed(1) + " °C";
-  if (DOM.simSliderTemp) DOM.simSliderTemp.value = simRoom.temp.toFixed(1);
-}
-
-// =============================================================================
-// 10. CHART.JS REAL-TIME VISUALIZATION
-// =============================================================================
-function initChart() {
-  const chartCanvas = DOM.telemetryChart;
-  if (!chartCanvas) return;
-
-  if (typeof Chart === "undefined") {
-    console.warn("[Chart.js] Thư viện Chart.js chưa tải được, bỏ qua khởi tạo biểu đồ động.");
-    return;
-  }
-
-  const ctx = chartCanvas.getContext("2d");
-  syncSelectedRoomToTopState();
-
-  telemetryChart = new Chart(ctx, {
-    type: "line",
-    data: {
-      labels: STATE.history.labels,
-      datasets: [
-        {
-          label: "Khói MQ-2 (PPM)",
-          data: STATE.history.ppmData,
-          borderColor: "#f59e0b",
-          backgroundColor: "rgba(245, 158, 11, 0.12)",
-          borderWidth: 2.2,
-          pointRadius: 2,
-          pointHoverRadius: 5,
-          tension: 0.35,
-          fill: true,
-          yAxisID: "ySmoke"
-        },
-        {
-          label: "Nhiệt độ (°C)",
-          data: STATE.history.tempData,
-          borderColor: "#06b6d4",
-          backgroundColor: "rgba(6, 182, 212, 0.08)",
-          borderWidth: 1.8,
-          pointRadius: 2,
-          tension: 0.35,
-          yAxisID: "yTemp"
-        }
-      ]
-    },
-    options: {
-      responsive: true,
-      maintainAspectRatio: false,
-      interaction: { mode: "index", intersect: false },
-      plugins: {
-        legend: { display: false },
-        tooltip: {
-          backgroundColor: "#0f172a",
-          borderColor: "#334155",
-          borderWidth: 1,
-          titleFont: { family: "Inter", size: 12 },
-          bodyFont: { family: "Inter", size: 11 }
-        }
-      },
-      scales: {
-        x: {
-          grid: { color: "rgba(0, 0, 0, 0.05)" },
-          ticks: { color: "#64748b", font: { family: "JetBrains Mono", size: 10 }, maxTicksLimit: 7 }
-        },
-        ySmoke: {
-          type: "linear",
-          position: "left",
-          min: 0,
-          max: 800,
-          grid: { color: "rgba(0, 0, 0, 0.05)" },
-          ticks: { color: "#d97706", font: { family: "JetBrains Mono", size: 10 }, stepSize: 200 }
-        },
-        yTemp: {
-          type: "linear",
-          position: "right",
-          min: 15,
-          max: 75,
-          grid: { drawOnChartArea: false },
-          ticks: { color: "#0284c7", font: { family: "JetBrains Mono", size: 10 } }
+      if (p.cmd==='cmd_buzzer' && newerThan(priv.lastBuzzerTelemetryAt)) {
+        if (r.status==='ONLINE') {
+          if (typeof a.evac_active==='boolean') {
+            r.evacConfirmed=a.evac_active;
+            priv.evacSafetyHold=a.evac_active;
+          }
+          if (d.detail!=='TEST_500MS' || now-p.issuedAt<500) r.buzzerActive=a.buzzer==='ON';
+        } else if (r.status==='UNKNOWN' && a.evac_active===true) {
+          // Before first presence an ACK can justify caution, not a current output reading.
+          priv.evacSafetyHold=true;
         }
       }
     }
-  });
+  }
+  addAuditLog(outcome==='applied'?'INFO':'WARN','COMMAND_ACK',r.room+': '+d.cmd+' '+outcome,r.fsmState);
+  return true;
+}
+function heartbeatCheck(now=Date.now()) {
+  for (const r of Object.values(STATE.rooms)) {
+    expire(r,now);
+    if(r.status==='ONLINE' && now-r.lastSeenTime>CONFIG.watchdogMs) offline(r,now);
+  }
+  syncSelectedRoomToTopState(); updateUiFromState();
+}
+// packet metadata, when supplied by MQTT.js, is not part of the firmware JSON.
+function handleIncomingMqtt(topic,raw,now=Date.now(),packet={}) {
+  const msg=protocol.parsePacket(topic,raw);
+  if(!msg || (packet.retain && !['middleware','lwt'].includes(msg.kind))) return false;
+  const {kind,data:d,deviceId}=msg;
+  if(kind==='history') {STATE.historyBuckets=protocol.mergeHistory(STATE.historyBuckets,msg.records); renderHistory(); return true;}
+  if(kind==='middleware') {STATE.middlewareStatus=d.middleware??d.status; text('middlewareStatus',STATE.middlewareStatus); return true;}
+  if(!Object.hasOwn(STATE.rooms,deviceId)) return false;
+  const r=STATE.rooms[deviceId];
+  let accepted=false;
+  switch(kind) {
+    case 'telemetry': accepted=telemetry(r,d,now); break;
+    case 'alarm': accepted=alarm(r,d,now); break;
+    case 'status': accepted=statusAck(r,d,now); break;
+    case 'command': accepted=command(r,d,now); break;
+    case 'keepalive': online(r,now); accepted=true; break;
+    case 'lwt':
+      if(String(d.status).toUpperCase()==='OFFLINE') offline(r,now);
+      else {if(!packet.retain) local(r).order.liveBirthAt=now; online(r,now);}
+      accepted=true; break;
+    default:return false;
+  }
+  if(accepted && ['keepalive','telemetry','alarm'].includes(kind) && topic.startsWith('Nhom09/smoke/v2/')) {
+    local(r).topology={building:CONFIG.building,floor:CONFIG.floor,room:r.room};
+  }
+  syncSelectedRoomToTopState(); updateUiFromState(); return accepted;
 }
 
-function pushChartData(ppm, temp) {
-  const room = getOrCreateRoom(STATE.selectedDeviceId);
-  pushRoomHistory(room, ppm, temp);
-  if (telemetryChart) telemetryChart.update("none");
-}
-
-// =============================================================================
-// 11. TELEGRAM ALERTING & AUDIT TRAIL
-// =============================================================================
-function dispatchTelegramAlert(htmlMessage) {
-  const container = DOM.tgMessagesList;
-  if (!container) return;
-
-  const timeStr = new Date().toLocaleTimeString("vi-VN");
-  const msgDiv = document.createElement("div");
-  msgDiv.className = "tg-msg tg-bot-msg alarm-msg";
-  msgDiv.innerHTML = `
-    <div class="tg-msg-time">${escapeHtml(timeStr)}</div>
-    <div class="tg-msg-bubble">${htmlMessage}</div>
-  `;
-
-  container.appendChild(msgDiv);
-  container.scrollTop = container.scrollHeight;
-}
-
-function addAuditLog(level, eventName, description, fsmState) {
-  const now = new Date();
-  const timeStr = now.toLocaleTimeString("vi-VN", { hour: "2-digit", minute: "2-digit", second: "2-digit" });
-
-  const logItem = {
-    time: timeStr,
-    isoTime: now.toISOString(),
-    level,
-    event: eventName,
-    desc: description,
-    fsm: fsmState || STATE.fsmState
+// Manual actions have exactly one publishing path, guarded independently of disabled buttons.
+const interlocked = r => r.smokeLatched || r.evacuating || r.evacConfirmed === true || local(r).evacSafetyHold === true || ['ALARM','UNKNOWN','OFFLINE','FAULT'].includes(r.fsmState);
+const actionKeys=Object.freeze({cmdFan:'fan',cmdBuzzer:'buzzer',cmdScheduler:'scheduler'});
+function sendDownlinkCommand(key,payload) {
+  const r=selected();
+  if (!Object.hasOwn(actionKeys,key) || !payload || !mqttClient || !STATE.isConnected ||
+      !['operator','admin'].includes(STATE.userRole) || r.status!=='ONLINE') return false;
+  const kind=actionKeys[key], action=kind==='scheduler'?(payload.mode??payload.action):payload.action;
+  if (['OFF','MUTE'].includes(action) && interlocked(r)) return false;
+  const cmd=protocol.buildManualCommand({deviceId:r.deviceId,kind,action,topology:local(r).topology});
+  if (!cmd) return false;
+  const d={...cmd.payload,cmd:'cmd_'+kind}, now=Date.now();
+  if (!registerIntent(r,d,now)) return false;
+  const pending=local(r).pending.get(d.cmd_id);
+  const failed=() => {
+    if(!local(r).pending.has(d.cmd_id)) return;
+    finishIntent(r,pending,'unconfirmed','publish_failed');
+    syncSelectedRoomToTopState(); updateUiFromState();
   };
-
-  STATE.logs.unshift(logItem);
-  if (STATE.logs.length > 80) STATE.logs.pop();
-
-  renderAuditTable();
-}
-
-function renderAuditTable() {
-  const tbody = DOM.auditTableBody;
-  const filter = DOM.logFilterLevel ? DOM.logFilterLevel.value : "ALL";
-  if (!tbody) return;
-
-  tbody.innerHTML = "";
-
-  const filtered = STATE.logs.filter((item) => {
-    if (filter === "ALL") return true;
-    return item.level === filter;
-  });
-
-  filtered.slice(0, 30).forEach((log) => {
-    const tr = document.createElement("tr");
-    const getLvlClass = typeof safeLevelClass === "function" ? safeLevelClass : ((lv) => "lvl-" + String(lv).toLowerCase());
-
-    const tdTime = document.createElement("td");
-    tdTime.style.fontFamily = "var(--font-mono)";
-    tdTime.style.fontSize = "10px";
-    tdTime.style.color = "#64748b";
-    tdTime.textContent = log.time || "";
-
-    const tdLvl = document.createElement("td");
-    const spanLvl = document.createElement("span");
-    spanLvl.className = `badge-level ${getLvlClass(log.level)}`;
-    spanLvl.textContent = log.level || "";
-    tdLvl.appendChild(spanLvl);
-
-    const tdEvent = document.createElement("td");
-    const strongEvent = document.createElement("strong");
-    strongEvent.style.color = "#0f172a";
-    strongEvent.style.fontSize = "11px";
-    strongEvent.textContent = log.event || "";
-    tdEvent.appendChild(strongEvent);
-
-    const tdDesc = document.createElement("td");
-    tdDesc.style.fontSize = "11px";
-    tdDesc.style.color = "#334155";
-    tdDesc.textContent = log.desc || "";
-
-    const tdFsm = document.createElement("td");
-    tdFsm.style.fontFamily = "var(--font-mono)";
-    tdFsm.style.fontSize = "10px";
-    tdFsm.style.color = "#2563eb";
-    tdFsm.textContent = log.fsm || "";
-
-    tr.appendChild(tdTime);
-    tr.appendChild(tdLvl);
-    tr.appendChild(tdEvent);
-    tr.appendChild(tdDesc);
-    tr.appendChild(tdFsm);
-    tbody.appendChild(tr);
-  });
-}
-
-function exportLogsToCsv() {
-  if (STATE.logs.length === 0) {
-    showToast("Không có nhật ký nào để xuất.", "warning");
-    return;
-  }
-  let csv = "Time,ISO_Timestamp,Level,Event,Description,FSM_State\n";
-  STATE.logs.forEach((l) => {
-    csv += `"${l.time}","${l.isoTime}","${l.level}","${l.event}","${l.desc.replace(/"/g, '""')}","${l.fsm}"\n`;
-  });
-
-  const blob = new Blob([csv], { type: "text/csv;charset=utf-8;" });
-  const url = URL.createObjectURL(blob);
-  const a = document.createElement("a");
-  a.href = url;
-  a.download = `SmokeAlarm_AuditTrail_${new Date().toISOString().slice(0, 10)}.csv`;
-  a.click();
-  URL.revokeObjectURL(url);
-  showToast("Đã tải xuống tệp Audit Trail CSV", "success");
-}
-
-function playAlarmAudioBeep() {
   try {
-    if (typeof window === "undefined") return;
-    if (!webAudioCtx) {
-      const AudioCtx = window.AudioContext || window.webkitAudioContext;
-      if (!AudioCtx) return;
-      webAudioCtx = new AudioCtx();
+    mqttClient.publish(cmd.topic,cmd.wire,cmd.options,err=>{if(err) failed();});
+  } catch { failed(); return false; }
+  syncSelectedRoomToTopState(); updateUiFromState(); return r.lastResult!=='publish_failed';
+}
+function connectionState(connected,now=Date.now()) {
+  STATE.isConnected=connected;
+  css('brokerConnBadge','connection-pill '+(connected?'connected':'disconnected'));
+  text('connStatusText',connected?'MQTT Online':'MQTT Offline');
+  if(!connected) {
+    for(const r of Object.values(STATE.rooms)) {
+      if(r.status==='ONLINE') offline(r,now);
+      else invalidateSessionProof(r,now);
     }
-    if (webAudioCtx.state === "suspended") {
-      webAudioCtx.resume();
-    }
-    const osc = webAudioCtx.createOscillator();
-    const gain = webAudioCtx.createGain();
-    osc.type = "sawtooth";
-    osc.frequency.setValueAtTime(880, webAudioCtx.currentTime);
-    osc.frequency.exponentialRampToValueAtTime(440, webAudioCtx.currentTime + 0.3);
-
-    gain.gain.setValueAtTime(0.2, webAudioCtx.currentTime);
-    gain.gain.exponentialRampToValueAtTime(0.01, webAudioCtx.currentTime + 0.35);
-
-    osc.connect(gain);
-    gain.connect(webAudioCtx.destination);
-    osc.start();
-    osc.stop(webAudioCtx.currentTime + 0.35);
-  } catch (err) {
-    console.debug("Audio output suppressed by browser autoplay policy:", err);
+    STATE.middlewareStatus='UNKNOWN';
   }
+  syncSelectedRoomToTopState(); updateUiFromState();
 }
-
-// =============================================================================
-// 12. CROSS-PLATFORM TEST BENCH PUBLISHERS (SYNC WITH NODE-RED & MQTTX)
-// =============================================================================
-function publishSimAuthAllRooms() {
-  const ts = Math.floor(Date.now() / 1000);
-  let sentCount = 0;
-
-  Object.values(ROOM_CATALOG).forEach((meta, idx) => {
-    const payload = {
-      msg_id: `REQ-AUTH-WEB-${ts}-${idx + 1}`,
-      device_id: meta.deviceId,
-      mac_address: meta.mac,
-      secret_token: CONFIG.authSecretToken,
-      timestamp: ts
-    };
-    if (publishCrossPlatformMessage(CONFIG.topics.v2AuthReq, payload, 1)) {
-      sentCount++;
-    }
-  });
-
-  if (sentCount > 0) {
-    addAuditLog("INFO", "WEB_AUTH_3_ROOMS", `Đã gửi Auth V2 cho ${sentCount} phòng (A01, A02, A03) tới Node-RED.`, STATE.fsmState);
-    showToast(`Đã gửi Auth 3 phòng lên Node-RED & MQTTX`, "info");
-  } else {
-    showToast("Chưa kết nối EMQX Broker (hoặc đang ở Local Preview) nên không thể Auth lên Node-RED.", "warning");
+function initMqttClient(transport, url) {
+  // A transport supplied by tests is an in-memory mock. A browser operator must supply a WSS endpoint;
+  // there is no public broker fallback and no auto-connect, including when opening the page offline.
+  const injected=transport!=null;
+  const mqttApi=transport??globalThis.mqtt;
+  if (!mqttApi || typeof mqttApi.connect!=='function' || mqttClient) return false;
+  let endpoint=url;
+  if (!injected || url!==undefined) {
+    try {
+      const u=new URL(url);
+      if(u.protocol!=='wss:' || !u.hostname || u.username || u.password || u.search || u.hash) return false;
+      endpoint=u.href;
+    } catch {return false;}
   }
-}
-
-function buildSimTelemetryPayload(room, ppmVal, tempVal) {
-  room.uptimeCounter += 2;
-  const isAlarm = ppmVal >= room.alarmThreshold;
-  const isWarn = !isAlarm && ppmVal >= 250;
-  const fsm = isAlarm ? "ALARM" : (isWarn ? "WARNING" : "SAFE");
-
-  return {
-    device_id: room.deviceId,
-    uptime_s: room.uptimeCounter,
-    mq2_ppm: Number(ppmVal.toFixed(1)),
-    mq2_valid: true,
-    temp: Number(tempVal.toFixed(1)),
-    hum: Number(room.hum.toFixed(1)),
-    dht_valid: true,
-    fan: isAlarm ? "ON" : "OFF",
-    buzzer: isAlarm ? "ON" : "OFF",
-    buzzer_muted: false,
-    mode: room.fanMode,
-    fsm_state: fsm,
-    alarm_th: room.alarmThreshold,
-    safe_th: room.safeThreshold
-  };
-}
-
-function applyTestBenchTelemetry(deviceId, ppmVal, tempVal, publishLive = true) {
-  const room = getOrCreateRoom(deviceId);
-  const payload = buildSimTelemetryPayload(room, ppmVal, tempVal);
-  const topic = buildV2Topic(deviceId, "telemetry");
-
-  if (publishLive && publishCrossPlatformMessage(topic, payload, 0)) {
-    // Also reflect immediately so sliders feel snappy; broker echo will arrive identically
-    handleIncomingMqtt(topic, JSON.stringify(payload));
-    addAuditLog("INFO", "WEB_SYNC_TELEMETRY", `Phát MQTT ${room.room} (${deviceId}): ${payload.mq2_ppm} PPM, ${payload.temp}°C`, payload.fsm_state);
+  try {
+    // No credentials embedded in the Web client, no offline queue for manual controls.
+    const c=mqttApi.connect(endpoint,{clean:true,reconnectPeriod:0,connectTimeout:5000,queueQoSZero:false});
+    mqttClient=c;
+    c.on('connect',()=>{if(c!==mqttClient) return;
+      for(const {topic,qos} of protocol.subscriptions()) c.subscribe(topic,{qos});
+      connectionState(true);
+    });
+    c.on('message',(topic,body,packet)=>{if(c===mqttClient && STATE.isConnected)
+      handleIncomingMqtt(topic,body,Date.now(),packet||{});});
+    c.on('error',()=>{if(c===mqttClient) connectionState(false);});
+    c.on('close',()=>{if(c===mqttClient){mqttClient=null; connectionState(false);}});
     return true;
-  }
-
-  // Fallback local preview (when offline or user explicitly selected Local Preview)
-  handleIncomingMqtt(topic, JSON.stringify(payload));
-  if (STATE.dataSource === "mqtt" && (!mqttClient || !STATE.isConnected)) {
-    showToast("Chưa kết nối EMQX: chỉ cập nhật Local Preview trên trình duyệt.", "warning");
-  }
-  return false;
+  } catch {mqttClient=null; connectionState(false); return false;}
 }
 
-function publishSimResetAllRooms() {
-  const wasEvac = STATE.crossZoneEvacuation.active;
-  let synced = 0;
-  Object.values(ROOM_CATALOG).forEach((meta) => {
-    const room = getOrCreateRoom(meta.deviceId);
-    room.evacuating = false;
-    room.fanState = false;
-    room.buzzerActive = false;
-    const ok = applyTestBenchTelemetry(meta.deviceId, 120.0, 27.0, true);
-    if (ok) {
-      synced++;
-      if (wasEvac) {
-        const evacClearPayload = { action: "EVAC_CLEAR", source: "WEB_RESET" };
-        if (meta.deviceId === "ESP32_SMOKE_N09_A01") {
-          publishCrossPlatformMessage(CONFIG.topics.cmdBuzzer, evacClearPayload, 1);
-        }
-        publishCrossPlatformMessage(buildV2Topic(meta.deviceId, "cmd/buzzer"), evacClearPayload, 1);
-      }
+function displayState(r) {
+  if (r.status==='OFFLINE') return r.smokeLatched?'OFFLINE · ALARM chốt':'OFFLINE';
+  return r.smokeLatched?'ALARM':r.fsmState;
+}
+function updateUiFromState() {
+  const r=selected(), label=displayState(r), f=r.fsmState;
+  const restricted=STATE.userRole==='viewer' || r.status!=='ONLINE';
+  const interlock = restricted || STATE.fsmState === 'ALARM' || interlocked(r);
+  text('valSmokePpm',measurement(r.ppm)); text('valTemp',measurement(r.temp)); text('valHum',measurement(r.hum));
+  text('tagSmoke',r.ppm===null?'N/A':label); text('tagTemp',r.temp===null?'N/A':'Có mẫu');
+  text('tagHum',r.hum===null?'N/A':'Có mẫu');
+  for (const [id,val,limit] of [['barSmoke',r.ppm,800],['barTemp',r.temp,75],['barHum',r.hum,100]]) {
+    if(DOM[id]) DOM[id].style.width=(Number.isFinite(val)?Math.max(0,Math.min(100,100*val/limit)):0)+'%';
+  }
+  text('valDeviceId',r.deviceId); text('valDeviceLocation',r.room+' · '+ROOM_CATALOG[r.deviceId].zoneName);
+  text('valKeepAlive',r.lastSeenTime===null?'N/A':clock(r.lastSeenTime)); text('tagEspStatus',r.status);
+  text('middlewareStatus',STATE.middlewareStatus);
+  text('fsmStatusText',label); css('fsmChip','fsm-status-chip state-'+f.toLowerCase());
+  const evacHold = local(r).evacSafetyHold === true;
+  const banner=r.smokeLatched || ['WARNING','FAULT','OFFLINE','COOLDOWN'].includes(f) || r.evacuating || r.evacConfirmed===true || evacHold;
+  css('alarmBanner','alarm-banner'+(banner?' active banner-'+(r.smokeLatched||r.evacuating||r.evacConfirmed?'alarm':'warning'):''));
+  text('bannerTitle',r.room+' · '+label+(r.evacuating?' · Yêu cầu sơ tán Rule 5':r.evacConfirmed?' · ACK còi sơ tán':''));
+  const details=[];
+  if(r.smokeLatched) details.push('Báo động khói đang chốt. Chỉ phục hồi theo bằng chứng mới từ thiết bị.');
+  if(r.evacuating) details.push('Đã quan sát yêu cầu sơ tán tới trạm này.');
+  if(r.evacConfirmed===true) details.push('ACK gần nhất: trạm đã xác nhận chế độ còi sơ tán.');
+  else if(r.evacuating) details.push('Chưa có ACK xác nhận chế độ còi sơ tán đang bật.');
+  else if(evacHold) details.push('Giữ khóa an toàn từ xác nhận sơ tán trước gián đoạn; chờ ACK mới xác nhận hết sơ tán.');
+  text('bannerDesc',details.join(' ') || (f==='FAULT'?'Chưa có phép đo khói tin cậy.':
+    f==='OFFLINE'?'Không có số đo trực tiếp.':'Trạng thái do thiết bị báo.'));
+  for(const id of ['btnFanOff','btnBuzzerMute','btnBannerMute']) disabled(id,interlock);
+  for(const id of ['btnFanOn','btnFanAuto','btnBuzzerUnmute','btnBuzzerTest','btnModeDay','btnModeNight']) disabled(id,restricted);
+  text('badgeFanState',r.fanState===null?'N/A':r.fanState?'ON':'OFF'); text('lblFanMode',r.fanMode??'N/A');
+  text('badgeBuzzerState',r.buzzerActive===null?'N/A':r.buzzerActive?'ON':'OFF');
+  text('lblBuzzerDesc',r.buzzerMuted===null?'Chưa có trạng thái tắt tiếng.':r.buzzerMuted?'Đang tắt tiếng.':'Không tắt tiếng.');
+  const topology=local(r).topology;
+  text('fanTopicSub',topology?'Nhom09/smoke/v2/HUIT_A/F03/'+r.room+'/'+r.deviceId+'/cmd/fan':
+    r.deviceId==='ESP32_SMOKE_N09_A01'?'Nhom09/smoke/cmd/fan':'Chưa có tuyến đến trạm.');
+  text('badgeNightState',r.observedSchedule??'N/A');
+  text('kpiThreshold',measurement(r.alarmThreshold));
+  text('lblThresholdDesc',r.alarmThreshold===null?'N/A':r.alarmThreshold+' / '+r.safeThreshold+' ppm');
+  text('desiredSchedule',r.desiredSchedule??'N/A'); text('observedSchedule',r.observedSchedule??'N/A');
+  text('confirmedSchedule',(r.confirmedSchedule??'N/A')+' · '+r.scheduleStatus+
+    (r.scheduleResult==='timeout'?' (timeout)':''));
+  text('commandStatus',r.commandStatus+(r.lastResult?' · '+r.lastResult:''));
+  for(const [k,id] of [['mq2','healthMq2Status'],['dht','healthDhtStatus'],
+      ['watchdog','healthWatchdogStatus'],['actuator','healthActuatorStatus']]) {
+    text(id,r.health[k]); css(id,'health-val '+({OK:'ok',ACK:'ok',FAULT:'fault'}[r.health[k]]||'unknown'));
+  }
+  for(const other of Object.values(STATE.rooms)) {
+    const meta=ROOM_CATALOG[other.deviceId], value=displayState(other);
+    const evac=other.evacuating && !other.smokeLatched && other.status!=='OFFLINE';
+    text(meta.badgeId,evac?'EVAC':value==='WARNING'?'WARN':value);
+    css(meta.zoneId,'floor-zone zone-'+meta.room.toLowerCase()+' zone-'+
+      (evac?'evac':other.fsmState.toLowerCase())+(other===r?' selected-room active-focus':''));
+    css(meta.nodeId,'sensor-node '+(other.smokeLatched||other.evacuating?'node-hazard':'node-normal'));
+    css(meta.fanIconId,'fan-icon-spin'+(other.fanState===true?' fan-spinning':''));
+    text(meta.metricsId,measurement(other.ppm)+' ppm · '+measurement(other.temp)+' °C');
+  }
+  const x=STATE.crossZoneEvacuation, rooms=Object.values(STATE.rooms);
+  const request=x.active?'RULE 5: đã quan sát yêu cầu sơ tán tới '+x.targets.join(', ')+'.':'Không có yêu cầu sơ tán Rule 5 đang được theo dõi.';
+  const confirmed=rooms.filter(t=>t.evacConfirmed===true).map(t=>t.room);
+  const corridor=request+(confirmed.length?' ACK gần nhất xác nhận chế độ còi sơ tán: '+confirmed.join(', ')+'.':'');
+  text('corridorSirenStatus',corridor); css('zoneCorridor','floor-zone zone-corridor'+(x.active?' evacuation-active':''));
+  css('mapSirenMarker','actuator-marker siren-marker'+(x.active?' siren-active':''));
+  const alarmRooms=rooms.filter(v=>v.smokeLatched).map(v=>v.room);
+  text('zoneOverallStatus',alarmRooms.length?'ALARM · '+alarmRooms.join(', '):(x.active||confirmed.length)?corridor:
+    rooms.every(v=>v.status==='ONLINE' && v.fsmState==='SAFE')?'SAFE · Cả ba trạm':'Xem trạng thái từng trạm');
+}
+
+function renderHistory() {
+  const table=DOM.historyTableBody; if(!table) return;
+  table.textContent='';
+  const key=DOM.historyBucket?.value==='anonymous'?'anonymous':STATE.selectedDeviceId;
+  const rows=STATE.historyBuckets[key]||[];
+  if(!rows.length) {
+    const tr=document.createElement('tr'), cell=document.createElement('td');
+    cell.colSpan=4; cell.textContent='Chưa có bản ghi.'; tr.appendChild(cell); table.appendChild(tr); return;
+  }
+  for (let i=rows.length-1;i>=0;i--) {
+    const row=rows[i], tr=document.createElement('tr');
+    for(const value of [row.boot_id,row.seq,row.event_type||row.type,measurement(row.mq2_ppm)]) {
+      const td=document.createElement('td'); td.textContent=value??'N/A'; tr.appendChild(td);
     }
+    table.appendChild(tr);
+  }
+}
+function localAlert(message) {
+  const panel=DOM.tgMessagesList; if (!panel) return;
+  const el=document.createElement('p'); el.textContent=message; panel.appendChild(el);
+  if (panel.children.length>80) panel.removeChild(panel.firstChild);
+}
+function addAuditLog(level,event,desc,fsm=selected().fsmState) {
+  const now=Date.now();
+  STATE.logs.unshift({time:clock(now),isoTime:new Date(now).toISOString(),level,event,desc,fsm});
+  if(STATE.logs.length>80) STATE.logs.pop(); renderAuditTable();
+}
+function renderAuditTable() {
+  const table=DOM.auditTableBody; if(!table)return;
+  table.textContent='';
+  const filter=DOM.logFilterLevel?.value||'ALL';
+  for (const row of STATE.logs.filter(r=>filter==='ALL'||r.level===filter).slice(0,30)) {
+    const tr=document.createElement('tr');
+    for(const value of [row.time,row.level,row.event,row.desc,row.fsm]) {
+      const td=document.createElement('td'); td.textContent=value??''; tr.appendChild(td);
+    }
+    table.appendChild(tr);
+  }
+}
+function showToast(message,type='info') {
+  const panel=DOM.toastContainer; if(!panel)return;
+  const el=document.createElement('div');
+  el.className='toast toast-'+(['danger','warning','success'].includes(type)?type:'info');
+  el.textContent=message; panel.appendChild(el);
+  const t=setTimeout(()=>el.remove?.(),4000); t?.unref?.();
+}
+function refreshChart() {
+  if(!telemetryChart)return;
+  const h=selected().history;
+  telemetryChart.data.labels=h.labels; telemetryChart.data.datasets[0].data=h.ppmData;
+  telemetryChart.data.datasets[1].data=h.tempData; telemetryChart.update('none');
+}
+function initChart() {
+  const canvas=DOM.telemetryChart;
+  if(!canvas?.getContext || typeof globalThis.Chart!=='function')return;
+  const ctx=canvas.getContext('2d'); if(!ctx)return;
+  telemetryChart=new globalThis.Chart(ctx,{type:'line',data:{labels:[],datasets:[
+    {label:'MQ-2 (ppm)',data:[],borderColor:'#d97706',spanGaps:false,yAxisID:'ppm'},
+    {label:'Nhiệt độ (°C)',data:[],borderColor:'#0891b2',spanGaps:false,yAxisID:'temp'}]},
+    options:{responsive:true,maintainAspectRatio:false,animation:false,scales:{
+      ppm:{type:'linear',position:'left',beginAtZero:true},temp:{type:'linear',position:'right'}}}});
+  refreshChart();
+}
+function exportLogsToCsv() {
+  if(!STATE.logs.length) return;
+  const quoted=x=>'"'+String(x??'').replace(/"/g,'""')+'"';
+  const rows=[['Time','Level','Event','Description','FSM'],...STATE.logs.map(r=>[r.isoTime,r.level,r.event,r.desc,r.fsm])];
+  const url=URL.createObjectURL(new Blob([rows.map(row=>row.map(quoted).join(',')).join('\n')],{type:'text/csv;charset=utf-8'}));
+  const el=document.createElement('a'); el.href=url; el.download='smoke-audit.csv'; el.click(); URL.revokeObjectURL(url);
+}
+function bootstrap() {
+  initChart(); syncSelectedRoomToTopState(); updateUiFromState(); renderHistory(); renderAuditTable();
+  for(const m of Object.values(ROOM_CATALOG)){
+    bind(m.zoneId,'click',()=>selectRoom(m.deviceId));
+    bind(m.zoneId,'keydown',e=>{if(e.key==='Enter'||e.key===' '){e.preventDefault();selectRoom(m.deviceId);}});
+  }
+  for(const [id,key,action] of [
+    ['btnFanOn','cmdFan','ON'],['btnFanOff','cmdFan','OFF'],['btnFanAuto','cmdFan','AUTO'],
+    ['btnBuzzerMute','cmdBuzzer','MUTE'],['btnBuzzerUnmute','cmdBuzzer','UNMUTE'],['btnBuzzerTest','cmdBuzzer','TEST'],
+    ['btnModeDay','cmdScheduler','DAY'],['btnModeNight','cmdScheduler','NIGHT']]){
+    bind(id,'click',()=>{if(!sendDownlinkCommand(key,{action})) showToast('Không thể gửi: kiểm tra trạng thái, quyền và kết nối.','warning');});
+  }
+  bind('btnConnectMqtt','click',()=>{
+    const url=DOM.brokerUrl?.value?.trim();
+    if(!url || !initMqttClient(undefined,url)) showToast('Cần địa chỉ WSS hợp lệ và kết nối đang đóng.','warning');
   });
-
-  STATE.crossZoneEvacuation = {
-    active: false,
-    sourceDeviceId: null,
-    sourceRoom: null,
-    targets: [],
-    triggeredAt: 0
-  };
-  syncSelectedRoomToTopState();
-  updateUiFromState();
-
-  if (synced > 0) {
-    showToast("Đã đồng bộ Reset cả 3 phòng về SAFE (120 PPM) trên Node-RED & MQTTX!", "success");
-  } else {
-    showToast("Đã Reset cả 3 phòng về SAFE (Local Preview).", "info");
-  }
+  bind('userRoleSelect','change',()=>{const role=DOM.userRoleSelect.value;
+    STATE.userRole=['viewer','operator','admin'].includes(role)?role:'viewer';
+    text('currentRoleBadge',STATE.userRole); updateUiFromState();});
+  bind('btnResetChart','click',()=>{for(const v of Object.values(selected().history)) v.length=0; refreshChart();});
+  bind('logFilterLevel','change',renderAuditTable); bind('btnExportLogs','click',exportLogsToCsv);
+  bind('historyBucket','change',renderHistory);
+  text('clockDisplay',clock(Date.now()));
+  setInterval(()=>{heartbeatCheck();text('clockDisplay',clock(Date.now()));},1000);
 }
-
-// =============================================================================
-// 13. EVENT HANDLERS & USER INTERACTIONS
-// =============================================================================
-function initEventHandlers() {
-  // Clickable floorplan rooms
-  Object.values(ROOM_CATALOG).forEach((meta) => {
-    const zoneEl = DOM[meta.zoneId];
-    if (zoneEl && typeof zoneEl.addEventListener === "function") {
-      zoneEl.addEventListener("click", () => {
-        selectRoom(meta.deviceId);
-        showToast(`Đang xem trạm ${meta.room} (${meta.zoneName})`, "info");
-      });
-      zoneEl.addEventListener("keydown", (e) => {
-        if (e.key === "Enter" || e.key === " ") {
-          e.preventDefault();
-          selectRoom(meta.deviceId);
-        }
-      });
-    }
-  });
-
-  // Role selector
-  if (DOM.userRoleSelect && DOM.currentRoleBadge) {
-    DOM.userRoleSelect.addEventListener("change", (e) => {
-      STATE.userRole = e.target.value;
-      let label = "Quyền: Kỹ thuật viên";
-      if (STATE.userRole === "admin") label = "Quyền: Quản trị viên (Toàn quyền)";
-      else if (STATE.userRole === "viewer") label = "Quyền: Người dân (Chỉ xem)";
-      DOM.currentRoleBadge.textContent = label;
-      showToast(`Đã chuyển vai trò: [${e.target.selectedOptions[0].text}]`, "info");
-      addAuditLog("INFO", "ROLE_SWITCH", `Người dùng đổi vai trò sang: ${STATE.userRole.toUpperCase()}`, STATE.fsmState);
-    });
-  }
-
-  // Fan controls
-  if (DOM.btnFanOn) {
-    DOM.btnFanOn.addEventListener("click", () => {
-      if (!checkRolePermission("operator", "bật quạt cưỡng bức")) return;
-      const room = getOrCreateRoom(STATE.selectedDeviceId);
-      room.fanState = true;
-      room.fanMode = "MANUAL";
-      syncSelectedRoomToTopState();
-      sendDownlinkCommand("cmdFan", { action: "ON", user: STATE.userRole });
-      addAuditLog("INFO", "MANUAL_FAN_ON", `Phát lệnh DOWNLINK bật quạt phòng ${room.room}.`, STATE.fsmState);
-      showToast(`Đã gửi lệnh Downlink: BẬT QUẠT (${room.room})`, "success");
-      updateUiFromState();
-    });
-  }
-
-  if (DOM.btnFanOff) {
-    DOM.btnFanOff.addEventListener("click", () => {
-      if (!checkRolePermission("operator", "tắt quạt")) return;
-      if (STATE.fsmState === "ALARM" && STATE.userRole !== "admin") {
-        showToast("TỪ CHỐI LỆNH: Hệ thống đang BÁO ĐỘNG HỎA HOẠN, cấm ngắt quạt hút khói!", "danger");
-        addAuditLog("WARN", "OVERRIDE_REJECTED", "Từ chối lệnh tắt quạt do quy tắc an toàn PCCC khi khói nguy cấp.", STATE.fsmState);
-        return;
-      }
-      const room = getOrCreateRoom(STATE.selectedDeviceId);
-      room.fanState = false;
-      room.fanMode = "MANUAL";
-      syncSelectedRoomToTopState();
-      sendDownlinkCommand("cmdFan", { action: "OFF", user: STATE.userRole });
-      addAuditLog("INFO", "MANUAL_FAN_OFF", `Phát lệnh DOWNLINK tắt quạt phòng ${room.room}.`, STATE.fsmState);
-      showToast(`Đã gửi lệnh Downlink: TẮT QUẠT (${room.room})`, "info");
-      updateUiFromState();
-    });
-  }
-
-  if (DOM.btnFanAuto) {
-    DOM.btnFanAuto.addEventListener("click", () => {
-      if (!checkRolePermission("operator", "chuyển chế độ tự động")) return;
-      const room = getOrCreateRoom(STATE.selectedDeviceId);
-      room.fanMode = "AUTO";
-      syncSelectedRoomToTopState();
-      sendDownlinkCommand("cmdMode", { mode: "AUTO" });
-      showToast(`Chế độ quạt ${room.room}: Tự động theo FSM`, "info");
-      updateUiFromState();
-    });
-  }
-
-  // Buzzer controls
-  if (DOM.btnBuzzerMute) {
-    DOM.btnBuzzerMute.addEventListener("click", () => {
-      if (!checkRolePermission("operator", "tắt tiếng còi")) return;
-      const room = getOrCreateRoom(STATE.selectedDeviceId);
-      room.isMuted = true;
-      room.muteRemainingSec = 180;
-      room.buzzerActive = false;
-      syncSelectedRoomToTopState();
-      sendDownlinkCommand("cmdBuzzer", { action: "MUTE", duration: 180 });
-      addAuditLog("WARN", "BUZZER_MUTED", `Đã tạm tắt còi 180s tại ${room.room} để ban quản lý xử lý hiện trường.`, STATE.fsmState);
-      showToast(`Đã ngắt tiếng còi ${room.room} trong 180 giây!`, "warning");
-
-      if (muteInterval) clearInterval(muteInterval);
-      muteInterval = setInterval(() => {
-        room.muteRemainingSec--;
-        if (room.muteRemainingSec <= 0) {
-          clearInterval(muteInterval);
-          room.isMuted = false;
-          if (room.fsmState === "ALARM") room.buzzerActive = true;
-          addAuditLog("INFO", "BUZZER_UNMUTED", `Hết thời gian Mute 180s tại ${room.room}.`, room.fsmState);
-        }
-        if (room.deviceId === STATE.selectedDeviceId) syncSelectedRoomToTopState();
-        updateUiFromState();
-      }, 1000);
-
-      updateUiFromState();
-    });
-  }
-
-  if (DOM.btnBuzzerUnmute) {
-    DOM.btnBuzzerUnmute.addEventListener("click", () => {
-      if (!checkRolePermission("operator", "hủy mute còi")) return;
-      if (muteInterval) clearInterval(muteInterval);
-      const room = getOrCreateRoom(STATE.selectedDeviceId);
-      room.isMuted = false;
-      room.muteRemainingSec = 0;
-      if (room.fsmState === "ALARM") room.buzzerActive = true;
-      syncSelectedRoomToTopState();
-      sendDownlinkCommand("cmdBuzzer", { action: "UNMUTE" });
-      addAuditLog("INFO", "BUZZER_UNMUTED_MANUAL", `Đã hủy Mute còi thủ công tại ${room.room}.`, STATE.fsmState);
-      showToast(`Đã kích hoạt lại âm thanh còi (${room.room})!`, "info");
-      updateUiFromState();
-    });
-  }
-
-  if (DOM.btnBuzzerTest) {
-    DOM.btnBuzzerTest.addEventListener("click", () => {
-      if (!checkRolePermission("operator", "kiểm tra còi")) return;
-      sendDownlinkCommand("cmdBuzzer", { action: "TEST" });
-      playAlarmAudioBeep();
-      showToast("ESP32: Đang thực hiện Beep Test 0.5s...", "info");
-    });
-  }
-
-  // Sensitivity Day/Night Mode
-  if (DOM.btnModeDay) {
-    DOM.btnModeDay.addEventListener("click", () => {
-      if (!checkRolePermission("admin", "chỉnh ngưỡng độ nhạy")) return;
-      STATE.sensitivityMode = "DAY";
-      Object.values(STATE.rooms).forEach((r) => {
-        r.alarmThreshold = CONFIG.thresholds.alarmDay;
-        r.safeThreshold = CONFIG.thresholds.safeDay;
-      });
-      syncSelectedRoomToTopState();
-      sendDownlinkCommand("cmdScheduler", { mode: "DAY" });
-      addAuditLog("INFO", "SENSITIVITY_MODE", "Chuyển toàn sàn sang Chế độ Ban ngày (Ngưỡng 400 PPM)", STATE.fsmState);
-      showToast("Đã chuyển Chế độ Ban ngày (Ngưỡng 400 PPM)", "info");
-      updateUiFromState();
-    });
-  }
-
-  if (DOM.btnModeNight) {
-    DOM.btnModeNight.addEventListener("click", () => {
-      if (!checkRolePermission("admin", "chỉnh ngưỡng độ nhạy")) return;
-      STATE.sensitivityMode = "NIGHT";
-      Object.values(STATE.rooms).forEach((r) => {
-        r.alarmThreshold = CONFIG.thresholds.alarmNight;
-        r.safeThreshold = CONFIG.thresholds.safeNight;
-      });
-      syncSelectedRoomToTopState();
-      sendDownlinkCommand("cmdScheduler", { mode: "NIGHT" });
-      addAuditLog("WARN", "SENSITIVITY_MODE", "Kích hoạt Chế độ Ban đêm (Hạ ngưỡng 350 PPM tăng nhạy)", STATE.fsmState);
-      showToast("Đã kích hoạt Chế độ Ban đêm (Ngưỡng 350 PPM)", "warning");
-      updateUiFromState();
-    });
-  }
-
-  // Telegram actions
-  if (DOM.btnTestTgAlert) {
-    DOM.btnTestTgAlert.addEventListener("click", () => {
-      const meta = getRoomMeta(STATE.selectedDeviceId);
-      dispatchTelegramAlert(
-        `🧪 <b>THỬ NGHIỆM KÊNH CẢNH BÁO TELEGRAM</b>\n` +
-        `Trạm: <code>${escapeHtml(meta.deviceId)}</code> (${escapeHtml(meta.room)})\n` +
-        `Thời gian: <code>${escapeHtml(new Date().toLocaleString("vi-VN"))}</code>\n` +
-        `Trạng thái kết nối Webhook: <b>THÀNH CÔNG</b>`
-      );
-      showToast("Đã phát tin cảnh báo thử nghiệm tới Telegram Bot", "success");
-    });
-  }
-
-  if (DOM.btnClearTgHistory) {
-    DOM.btnClearTgHistory.addEventListener("click", () => {
-      if (DOM.tgMessagesList) DOM.tgMessagesList.innerHTML = "";
-      showToast("Đã dọn sạch tin nhắn Telegram", "info");
-    });
-  }
-
-  // Audit export
-  if (DOM.btnExportLogs) DOM.btnExportLogs.addEventListener("click", exportLogsToCsv);
-  if (DOM.logFilterLevel) DOM.logFilterLevel.addEventListener("change", renderAuditTable);
-
-  // Modal Test Bench
-  const simModal = DOM.simModal;
-  if (DOM.btnToggleSimModal && simModal) {
-    DOM.btnToggleSimModal.addEventListener("click", () => {
-      if (DOM.simTargetRoom) DOM.simTargetRoom.value = STATE.selectedDeviceId;
-      updateUiFromState();
-      simModal.classList.add("active");
-    });
-  }
-  if (DOM.btnCloseSimModal && simModal) {
-    DOM.btnCloseSimModal.addEventListener("click", () => simModal.classList.remove("active"));
-  }
-  if (DOM.btnApplySim && simModal) {
-    DOM.btnApplySim.addEventListener("click", () => simModal.classList.remove("active"));
-  }
-
-  if (DOM.simTargetRoom) {
-    DOM.simTargetRoom.addEventListener("change", (e) => {
-      selectRoom(e.target.value);
-    });
-  }
-
-  if (DOM.btnSyncAuth3Rooms) {
-    DOM.btnSyncAuth3Rooms.addEventListener("click", publishSimAuthAllRooms);
-  }
-
-  if (DOM.btnSimResetAll) {
-    DOM.btnSimResetAll.addEventListener("click", publishSimResetAllRooms);
-  }
-
-  if (DOM.btnPublishSimTelemetry) {
-    DOM.btnPublishSimTelemetry.addEventListener("click", () => {
-      const targetId = (DOM.simTargetRoom && DOM.simTargetRoom.value) || STATE.selectedDeviceId;
-      const ppmVal = DOM.simSliderSmoke ? parseFloat(DOM.simSliderSmoke.value) : STATE.ppm;
-      const tempVal = DOM.simSliderTemp ? parseFloat(DOM.simSliderTemp.value) : STATE.temp;
-      const sent = applyTestBenchTelemetry(targetId, ppmVal, tempVal, true);
-      if (sent) {
-        const meta = getRoomMeta(targetId);
-        showToast(`Đã phát Telemetry ${meta.room} (${ppmVal} PPM) tới Node-RED & MQTTX`, "success");
-      }
-    });
-  }
-
-  // Sliders input: live UI preview + publish on change (release)
-  if (DOM.simSliderSmoke) {
-    DOM.simSliderSmoke.addEventListener("input", (e) => {
-      const val = parseFloat(e.target.value);
-      if (DOM.simLblSmoke) DOM.simLblSmoke.textContent = val.toFixed(1) + " PPM";
-      if (STATE.dataSource === "sim") {
-        const targetId = (DOM.simTargetRoom && DOM.simTargetRoom.value) || STATE.selectedDeviceId;
-        const tempVal = DOM.simSliderTemp ? parseFloat(DOM.simSliderTemp.value) : STATE.temp;
-        applyTestBenchTelemetry(targetId, val, tempVal, false);
-      }
-    });
-    DOM.simSliderSmoke.addEventListener("change", (e) => {
-      if (STATE.dataSource === "mqtt") {
-        const targetId = (DOM.simTargetRoom && DOM.simTargetRoom.value) || STATE.selectedDeviceId;
-        const val = parseFloat(e.target.value);
-        const tempVal = DOM.simSliderTemp ? parseFloat(DOM.simSliderTemp.value) : STATE.temp;
-        applyTestBenchTelemetry(targetId, val, tempVal, true);
-      }
-    });
-  }
-
-  if (DOM.simSliderTemp) {
-    DOM.simSliderTemp.addEventListener("input", (e) => {
-      const val = parseFloat(e.target.value);
-      if (DOM.simLblTemp) DOM.simLblTemp.textContent = val.toFixed(1) + " °C";
-      if (STATE.dataSource === "sim") {
-        const targetId = (DOM.simTargetRoom && DOM.simTargetRoom.value) || STATE.selectedDeviceId;
-        const ppmVal = DOM.simSliderSmoke ? parseFloat(DOM.simSliderSmoke.value) : STATE.ppm;
-        applyTestBenchTelemetry(targetId, ppmVal, val, false);
-      }
-    });
-    DOM.simSliderTemp.addEventListener("change", (e) => {
-      if (STATE.dataSource === "mqtt") {
-        const targetId = (DOM.simTargetRoom && DOM.simTargetRoom.value) || STATE.selectedDeviceId;
-        const val = parseFloat(e.target.value);
-        const ppmVal = DOM.simSliderSmoke ? parseFloat(DOM.simSliderSmoke.value) : STATE.ppm;
-        applyTestBenchTelemetry(targetId, ppmVal, val, true);
-      }
-    });
-  }
-
-  if (DOM.btnSimDisconnect) {
-    DOM.btnSimDisconnect.addEventListener("click", () => {
-      const targetId = (DOM.simTargetRoom && DOM.simTargetRoom.value) || STATE.selectedDeviceId;
-      const lwtMsg = { device_id: targetId, status: "offline", eventType: "LWT" };
-      if (!publishCrossPlatformMessage(CONFIG.topics.lwt, lwtMsg, 1)) {
-        setOfflineState(targetId);
-      } else {
-        addAuditLog("WARN", "WEB_LWT_OFFLINE", `Đã gửi LWT Offline cho ${targetId} lên Broker.`, STATE.fsmState);
-      }
-    });
-  }
-
-  if (DOM.btnSimReconnect) {
-    DOM.btnSimReconnect.addEventListener("click", () => {
-      const targetId = (DOM.simTargetRoom && DOM.simTargetRoom.value) || STATE.selectedDeviceId;
-      const lwtMsg = { device_id: targetId, status: "online" };
-      if (!publishCrossPlatformMessage(CONFIG.topics.lwt, lwtMsg, 1)) {
-        handleIncomingMqtt(CONFIG.topics.lwt, JSON.stringify(lwtMsg));
-      } else {
-        addAuditLog("INFO", "WEB_LWT_ONLINE", `Đã gửi LWT Online khôi phục ${targetId} lên Broker.`, "SAFE");
-      }
-      showToast(`Đã khôi phục kết nối trạm ${getRoomMeta(targetId).room}!`, "success");
-    });
-  }
-
-  if (typeof document !== "undefined" && typeof document.querySelectorAll === "function") {
-    const radios = document.querySelectorAll('input[name="dataSource"]');
-    radios.forEach((radio) => {
-      radio.addEventListener("change", (e) => {
-        STATE.dataSource = e.target.value;
-        showToast(
-          STATE.dataSource === "mqtt"
-            ? "Đã chuyển sang chế độ MQTT Đồng bộ đa nền tảng"
-            : "Đã chuyển sang chế độ Local Preview",
-          "info"
-        );
-      });
-    });
-  }
-
-  // Banner Actions
-  if (DOM.btnBannerMute && DOM.btnBuzzerMute) {
-    DOM.btnBannerMute.addEventListener("click", () => DOM.btnBuzzerMute.click());
-  }
-  if (DOM.btnBannerAcknowledge) {
-    DOM.btnBannerAcknowledge.addEventListener("click", () => {
-      addAuditLog("INFO", "INCIDENT_ACKNOWLEDGED", `Người dùng (${STATE.userRole}) xác nhận đã tiếp nhận sự cố.`, STATE.fsmState);
-      showToast("Đã xác nhận sự cố an toàn PCCC", "success");
-    });
-  }
-}
-
-// =============================================================================
-// 14. FAULT INJECTION SANDBOX HANDLERS (WEEK 7 BINDINGS)
-// =============================================================================
-function initFaultInjectionHandlers() {
-  if (DOM.btnFaultMq2) {
-    DOM.btnFaultMq2.addEventListener("click", () => {
-      const targetId = STATE.selectedDeviceId || "ESP32_SMOKE_N09_A01";
-      const room = getOrCreateRoom(targetId);
-      sendDownlinkCommand("cmdInjectFault", { fault: "MQ2_DISCONNECT", device_id: targetId });
-      if (targetId !== "ESP32_SMOKE_N09_A01") {
-        const topic = buildV2Topic(targetId, "telemetry");
-        publishCrossPlatformMessage(topic, {
-          device_id: targetId,
-          uptime_s: ++room.uptimeCounter,
-          mq2_ppm: null,
-          mq2_valid: false,
-          temp: room.temp,
-          hum: room.hum,
-          dht_valid: true,
-          fsm_state: "FAULT"
-        }, 0);
-      }
-      room.health.mq2 = "FAULT";
-      room.fsmState = "FAULT";
-      syncSelectedRoomToTopState();
-      addAuditLog("CRITICAL", "FAULT_INJECTION_MQ2", `Kích hoạt mô phỏng đứt dây cảm biến MQ-2 (${room.room}).`, "FAULT");
-      showToast(`Đã gửi giả lập sự cố Đứt dây MQ-2 (${room.room})`, "danger");
-      updateUiFromState();
-    });
-  }
-
-  if (DOM.btnFaultDht) {
-    DOM.btnFaultDht.addEventListener("click", () => {
-      const targetId = STATE.selectedDeviceId || "ESP32_SMOKE_N09_A01";
-      const room = getOrCreateRoom(targetId);
-      sendDownlinkCommand("cmdInjectFault", { fault: "DHT_NAN", device_id: targetId });
-      room.health.dht = "FAULT";
-      room.fsmState = "FAULT";
-      syncSelectedRoomToTopState();
-      addAuditLog("CRITICAL", "FAULT_INJECTION_DHT", `Kích hoạt mô phỏng lỗi DHT22 (NaN) tại ${room.room}.`, "FAULT");
-      showToast(`Đã gửi giả lập sự cố Lỗi DHT22 (${room.room})`, "danger");
-      updateUiFromState();
-    });
-  }
-
-  if (DOM.btnFaultActuator) {
-    DOM.btnFaultActuator.addEventListener("click", () => {
-      const targetId = STATE.selectedDeviceId || "ESP32_SMOKE_N09_A01";
-      const room = getOrCreateRoom(targetId);
-      sendDownlinkCommand("cmdInjectFault", { fault: "ACTUATOR_FAULT", device_id: targetId });
-      room.health.actuator = "FAULT";
-      syncSelectedRoomToTopState();
-      addAuditLog("WARN", "FAULT_INJECTION_ACTUATOR", `Kích hoạt mô phỏng kẹt Rơ-le quạt (${room.room}).`, STATE.fsmState);
-      showToast(`Đã gửi giả lập sự cố Kẹt Rơ-le quạt (${room.room})`, "warning");
-      updateUiFromState();
-    });
-  }
-
-  if (DOM.btnSyncBuffer) {
-    DOM.btnSyncBuffer.addEventListener("click", () => {
-      addAuditLog("INFO", "OFFLINE_SYNC_REQ", "Yêu cầu đồng bộ 20 bản ghi bộ đệm ngoại tuyến (Circular Buffer).", STATE.fsmState);
-      showToast("Đang đồng bộ 20 bản ghi ngoại tuyến từ vòng đệm ESP32...", "info");
-      setTimeout(() => {
-        showToast("Đồng bộ dữ liệu ngoại tuyến thành công 100%!", "success");
-      }, 1200);
-    });
-  }
-
-  if (DOM.btnClearAllFaults) {
-    DOM.btnClearAllFaults.addEventListener("click", () => {
-      const targetId = STATE.selectedDeviceId || "ESP32_SMOKE_N09_A01";
-      const room = getOrCreateRoom(targetId);
-      sendDownlinkCommand("cmdInjectFault", { fault: "CLEAR", device_id: targetId });
-      room.health.mq2 = "OK";
-      room.health.dht = "OK";
-      room.health.actuator = "OK";
-      room.health.watchdog = "OK";
-      room.fsmState = "SAFE";
-      syncSelectedRoomToTopState();
-      addAuditLog("INFO", "FAULT_RESTORED", `Đã xóa toàn bộ sự cố mô phỏng tại ${room.room}. Trở về SAFE.`, "SAFE");
-      showToast(`Đã khôi phục toàn bộ cảm biến ${room.room} về SAFE!`, "success");
-      updateUiFromState();
-    });
-  }
-}
-
-// Preset helper called from inline buttons in #simModal
-const setSimPreset = function (ppmVal, tempVal) {
-  const targetId = (DOM.simTargetRoom && DOM.simTargetRoom.value) || STATE.selectedDeviceId || "ESP32_SMOKE_N09_A01";
-  const meta = getRoomMeta(targetId);
-  if (DOM.simSliderSmoke) DOM.simSliderSmoke.value = ppmVal;
-  if (DOM.simLblSmoke) DOM.simLblSmoke.textContent = Number(ppmVal).toFixed(1) + " PPM";
-  if (DOM.simSliderTemp) DOM.simSliderTemp.value = tempVal;
-  if (DOM.simLblTemp) DOM.simLblTemp.textContent = Number(tempVal).toFixed(1) + " °C";
-
-  const synced = applyTestBenchTelemetry(targetId, ppmVal, tempVal, true);
-  if (synced) {
-    showToast(`Đã gửi lên MQTT (${meta.room}): ${ppmVal} PPM, ${tempVal}°C`, "info");
-  } else {
-    showToast(`Local Preview (${meta.room}): ${ppmVal} PPM, ${tempVal}°C`, "info");
-  }
-};
-if (typeof window !== "undefined") {
-  window.setSimPreset = setSimPreset;
-}
-
-function initSimulatorDefaults() {
-  setInterval(() => {
-    // Only generate local preview drift when user explicitly switches to Local Preview ("sim")
-    if (STATE.dataSource === "sim" && STATE.fsmState === "SAFE" && DOM.simModal && !DOM.simModal.classList.contains("active")) {
-      const room = getOrCreateRoom(STATE.selectedDeviceId);
-      const delta = (Math.random() - 0.5) * 3;
-      room.ppm = Math.max(80, Math.min(220, room.ppm + delta));
-      syncSelectedRoomToTopState();
-      updateUiFromState();
-      pushChartData(STATE.ppm, STATE.temp);
-    }
-  }, 2500);
-}
-
-// =============================================================================
-// 15. TOAST & CLOCK UTILITIES
-// =============================================================================
-function showToast(message, type = "info") {
-  const container = DOM.toastContainer;
-  if (!container) return;
-
-  const toast = document.createElement("div");
-  toast.className = `toast toast-${type}`;
-
-  let icon = "ℹ️";
-  if (type === "success") icon = "✅";
-  else if (type === "danger") icon = "🚨";
-  else if (type === "warning") icon = "⚠️";
-
-  const iconSpan = document.createElement("span");
-  iconSpan.textContent = icon;
-  const msgSpan = document.createElement("span");
-  msgSpan.textContent = message;
-
-  toast.appendChild(iconSpan);
-  toast.appendChild(document.createTextNode(" "));
-  toast.appendChild(msgSpan);
-  container.appendChild(toast);
-
-  setTimeout(() => {
-    toast.style.opacity = "0";
-    toast.style.transform = "translateX(50px)";
-    toast.style.transition = "all 0.3s ease";
-    setTimeout(() => toast.remove(), 300);
-  }, 4000);
-}
-
-function initClock() {
-  const el = DOM.clockDisplay;
-  if (!el) return;
-
-  setInterval(() => {
-    el.textContent = new Date().toLocaleTimeString("vi-VN");
-  }, 1000);
-}
-
-// =============================================================================
-// 16. SANITIZATION & COMMONJS EXPORTS (FOR TESTING)
-// =============================================================================
-function escapeHtml(str) {
-  if (str === null || str === undefined) return "";
-  return String(str)
-    .replace(/&/g, "&amp;")
-    .replace(/</g, "&lt;")
-    .replace(/>/g, "&gt;")
-    .replace(/"/g, "&quot;")
-    .replace(/'/g, "&#39;");
-}
-
-if (typeof module !== "undefined" && module.exports) {
-  module.exports = {
-    CONFIG,
-    ROOM_CATALOG,
-    STATE,
-    DOM,
-    escapeHtml,
-    renderAuditTable,
-    showToast,
-    handleMqttMessage: handleIncomingMqtt,
-    handleIncomingMqtt,
-    updateUiFromState,
-    setOfflineState,
-    addAuditLog,
-    selectRoom
-  };
-}
+if(typeof document!=='undefined') document.addEventListener?.('DOMContentLoaded',bootstrap);
+if(typeof module!=='undefined' && module.exports) module.exports={CONFIG,ROOM_CATALOG,STATE,DOM,escapeHtml,
+  renderAuditTable, showToast,handleMqttMessage:handleIncomingMqtt, handleIncomingMqtt,updateUiFromState,
+  setOfflineState,addAuditLog,selectRoom,initMqttClient,sendDownlinkCommand,heartbeatCheck,subscriptions:protocol.subscriptions,bootstrap};

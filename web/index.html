@@ -5,17 +5,10 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>Smart Fire Safety SCADA | Tầng 4 Application - Nhóm 09 HUIT</title>
   <meta name="description" content="Trung tâm Giám sát và Điều hành An toàn PCCC Thông minh - Hệ thống SCADA Tầng 4 Application">
-  <!-- Google Fonts: Inter & JetBrains Mono -->
-  <link rel="preconnect" href="https://fonts.googleapis.com">
-  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600;700&display=swap" rel="stylesheet">
-  <!-- MQTT.js: Local Offline First with CDN Fallback -->
+  <!-- Vendor assets are bundled locally; no external fallback. -->
   <script src="libs/mqtt.min.js"></script>
-  <script>window.mqtt || document.write('<script src="https://unpkg.com/mqtt/dist/mqtt.min.js"><\/script>')</script>
-  <!-- Chart.js: Local Offline First with CDN Fallback -->
   <script src="libs/chart.umd.min.js"></script>
-  <script>window.Chart || document.write('<script src="https://cdn.jsdelivr.net/npm/chart.js"><\/script>')</script>
-  <link rel="stylesheet" href="style.css?v=light_academic_v2">
+  <link rel="stylesheet" href="style.css?v=3b">
 </head>
 <body>
 
@@ -39,18 +32,18 @@
 
     <div class="header-center">
       <!-- SYSTEM FSM STATUS CHIP -->
-      <div class="fsm-status-chip state-safe" id="fsmChip">
+      <div class="fsm-status-chip state-unknown" id="fsmChip" role="status">
         <span class="status-dot"></span>
         <span class="status-label">Trạng thái FSM:</span>
-        <strong class="status-value" id="fsmStatusText">AN TOÀN (SAFE)</strong>
+        <strong class="status-value" id="fsmStatusText">UNKNOWN</strong>
       </div>
     </div>
 
     <div class="header-right">
       <!-- BROKER CONNECTION BADGE -->
-      <div class="connection-pill connected" id="brokerConnBadge" title="broker.emqx.io:8084 (WSS)">
+      <div class="connection-pill" id="brokerConnBadge" role="status">
         <span class="pill-dot"></span>
-        <span id="connStatusText">MQTT Online</span>
+        <span id="connStatusText">MQTT chưa kết nối</span>
       </div>
 
       <!-- ROLE SELECTOR (RBAC) -->
@@ -66,29 +59,23 @@
         </select>
       </div>
 
-      <!-- SIMULATION TOGGLE -->
-      <button id="btnToggleSimModal" class="btn-icon-label" title="Bảng điều khiển Giả lập">
-        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-          <line x1="4" y1="21" x2="4" y2="14"/>
-          <line x1="4" y1="10" x2="4" y2="3"/>
-          <line x1="12" y1="21" x2="12" y2="12"/>
-          <line x1="12" y1="8" x2="12" y2="3"/>
-          <line x1="20" y1="21" x2="20" y2="16"/>
-          <line x1="20" y1="12" x2="20" y2="3"/>
-          <line x1="1" y1="14" x2="7" y2="14"/>
-          <line x1="9" y1="8" x2="15" y2="8"/>
-          <line x1="17" y1="16" x2="23" y2="16"/>
-        </svg>
-        Giả lập
-      </button>
+      <span class="connection-pill">Middleware: <strong id="middlewareStatus" role="status">UNKNOWN</strong></span>
+      <details class="broker-settings">
+        <summary>Kết nối MQTT</summary>
+        <div class="broker-fields">
+          <label for="brokerUrl">Địa chỉ broker (WSS)</label>
+          <input type="url" id="brokerUrl" placeholder="wss://…/mqtt" autocomplete="off" spellcheck="false">
+          <button type="button" class="btn-icon-label" id="btnConnectMqtt">Kết nối</button>
+        </div>
+      </details>
 
       <!-- CLOCK -->
-      <div class="clock-display" id="clockDisplay">12:00:00</div>
+      <div class="clock-display" id="clockDisplay">--:--:--</div>
     </div>
   </header>
 
   <!-- ALARM BANNER (Visible during Warning / Alarm / Cooldown) -->
-  <div class="alarm-banner" id="alarmBanner">
+  <div class="alarm-banner" id="alarmBanner" role="status">
     <div class="banner-inner">
       <div class="banner-icon-wrap" id="bannerIcon">
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
@@ -98,12 +85,8 @@
         </svg>
       </div>
       <div class="banner-text">
-        <strong id="bannerTitle">CẢNH BÁO: MÔI TRƯỜNG AN TOÀN</strong>
-        <span id="bannerDesc">Tất cả các thông số khí khói và nhiệt độ đang trong giới hạn cho phép.</span>
-      </div>
-      <div class="banner-actions">
-        <button id="btnBannerMute" class="btn btn-sm btn-outline-warning">Tắt còi 180s</button>
-        <button id="btnBannerAcknowledge" class="btn btn-sm btn-solid-warning">Xác nhận đã xử lý</button>
+        <strong id="bannerTitle">Chưa có trạng thái từ trạm</strong>
+        <span id="bannerDesc">Chờ bản tin từ trạm đang chọn.</span>
       </div>
     </div>
   </div>
@@ -122,20 +105,20 @@
             </svg>
             <span class="kpi-title">Nồng độ Khói MQ-2</span>
           </div>
-          <span class="kpi-tag normal" id="tagSmoke">Bình thường</span>
+          <span class="kpi-tag state-unknown" id="tagSmoke">Chưa có mẫu</span>
         </div>
         <div class="kpi-body">
           <div class="kpi-value-wrap">
-            <span class="kpi-num" id="valSmokePpm">145.2</span>
+            <span class="kpi-num" id="valSmokePpm">N/A</span>
             <span class="kpi-unit">PPM</span>
           </div>
           <div class="mini-progress-bar">
-            <div class="progress-fill" id="barSmoke" style="width: 25%;"></div>
+            <div class="progress-fill" id="barSmoke"></div>
           </div>
         </div>
         <div class="kpi-footer">
-          <span>Ngưỡng Báo động: <strong id="kpiThreshold">400.0 PPM</strong></span>
-          <span class="kpi-trend" id="trendSmoke">0.0 PPM/s</span>
+          <span>Ngưỡng Báo động: <strong id="kpiThreshold">N/A</strong></span>
+          <span class="kpi-trend" id="trendSmoke">N/A</span>
         </div>
       </div>
 
@@ -148,20 +131,20 @@
             </svg>
             <span class="kpi-title">Nhiệt độ DHT22</span>
           </div>
-          <span class="kpi-tag normal" id="tagTemp">Ổn định</span>
+          <span class="kpi-tag state-unknown" id="tagTemp">Chưa có mẫu</span>
         </div>
         <div class="kpi-body">
           <div class="kpi-value-wrap">
-            <span class="kpi-num" id="valTemp">28.4</span>
+            <span class="kpi-num" id="valTemp">N/A</span>
             <span class="kpi-unit">°C</span>
           </div>
           <div class="mini-progress-bar">
-            <div class="progress-fill temp-fill" id="barTemp" style="width: 35%;"></div>
+            <div class="progress-fill temp-fill" id="barTemp"></div>
           </div>
         </div>
         <div class="kpi-footer">
-          <span>Ngưỡng Quá nhiệt: <strong>55.0 °C</strong></span>
-          <span class="kpi-trend" id="trendTemp">+0.1 °C/m</span>
+          <span>Nhiệt độ của trạm đang chọn</span>
+          <span class="kpi-trend" id="trendTemp">N/A</span>
         </div>
       </div>
 
@@ -174,20 +157,19 @@
             </svg>
             <span class="kpi-title">Độ ẩm Môi trường</span>
           </div>
-          <span class="kpi-tag normal" id="tagHum">Lý tưởng</span>
+          <span class="kpi-tag state-unknown" id="tagHum">Chưa có mẫu</span>
         </div>
         <div class="kpi-body">
           <div class="kpi-value-wrap">
-            <span class="kpi-num" id="valHum">62.8</span>
+            <span class="kpi-num" id="valHum">N/A</span>
             <span class="kpi-unit">%RH</span>
           </div>
           <div class="mini-progress-bar">
-            <div class="progress-fill hum-fill" id="barHum" style="width: 63%;"></div>
+            <div class="progress-fill hum-fill" id="barHum"></div>
           </div>
         </div>
         <div class="kpi-footer">
-          <span>Khuyến nghị: 40% – 70%</span>
-          <span>Khí áp: 1013 hPa</span>
+          <span>Độ ẩm tương đối của trạm đang chọn</span>
         </div>
       </div>
 
@@ -203,7 +185,7 @@
             </svg>
             <span class="kpi-title">Trạm Thu thập ESP32</span>
           </div>
-          <span class="kpi-tag active" id="tagEspStatus">Hoạt động</span>
+          <span class="kpi-tag state-unknown" id="tagEspStatus">UNKNOWN</span>
         </div>
         <div class="kpi-body">
           <div class="kpi-fleet-stats">
@@ -217,13 +199,13 @@
             </div>
             <div class="stat-item">
               <span class="stat-lbl">Tín hiệu WiFi:</span>
-              <strong class="stat-val" id="valRssi">-52 dBm (Tốt)</strong>
+              <strong class="stat-val" id="valRssi">N/A</strong>
             </div>
           </div>
         </div>
         <div class="kpi-footer">
-          <span>Keep-Alive: <strong id="valKeepAlive">Vừa xong</strong></span>
-          <span>Độ trễ mạng: <strong id="valLatency">42 ms</strong></span>
+          <span>Keep-Alive: <strong id="valKeepAlive">N/A</strong></span>
+          <span>Độ trễ mạng: <strong id="valLatency">N/A</strong></span>
         </div>
       </div>
     </section>
@@ -244,12 +226,10 @@
                 </svg>
                 <h3>Biểu đồ Xu hướng Khói & Nhiệt độ Thời gian thực</h3>
               </div>
-              <p>Chu kỳ lấy mẫu 2.0s qua kênh <code>Nhom09/smoke/telemetry</code></p>
+              <p>Chỉ thêm điểm khi nhận mẫu đo mới của trạm. Bản ghi đồng bộ không phải số đo trực tiếp.</p>
             </div>
             <div class="panel-controls">
-              <button class="btn-chip active" id="btnChartRange10m">10 Phút</button>
-              <button class="btn-chip" id="btnChartRange30m">30 Phút</button>
-              <button class="btn-chip" id="btnResetChart">Làm mới</button>
+              <button class="btn-chip" id="btnResetChart" title="Chỉ xóa các điểm đã vẽ; không thay đổi trạng thái báo động">Xóa điểm biểu đồ</button>
             </div>
           </div>
           <div class="chart-container">
@@ -258,7 +238,7 @@
           <div class="chart-legend-custom">
             <div class="leg-item"><span class="leg-dot color-smoke"></span> Khói MQ-2 (PPM)</div>
             <div class="leg-item"><span class="leg-dot color-temp"></span> Nhiệt độ DHT22 (°C)</div>
-            <div class="leg-item"><span class="leg-line color-thresh"></span> Ngưỡng Báo động (400 PPM)</div>
+            <div class="leg-item"><span class="leg-line color-thresh"></span> Ngưỡng báo động theo lịch</div>
           </div>
         </div>
 
@@ -276,7 +256,7 @@
               </div>
               <p>Mặt bằng kiến trúc giám sát liên vùng (Nhấp vào phòng để xem KPI, biểu đồ &amp; điều khiển)</p>
             </div>
-            <span class="badge-status-zone" id="zoneOverallStatus"><span class="dot"></span> Toàn sàn Bình thường</span>
+            <span class="badge-status-zone state-unknown" id="zoneOverallStatus"><span class="dot"></span> Chưa biết trạng thái các trạm</span>
           </div>
 
           <div class="floorplan-map-wrap">
@@ -284,14 +264,14 @@
             <div class="floor-zone zone-p302 active-focus selected-room" id="zoneP302" data-device-id="ESP32_SMOKE_N09_A01" role="button" tabindex="0" title="Nhấp để chọn giám sát Phòng P302 (A01)">
               <div class="zone-header-row">
                 <div class="zone-label">Phòng P302<br><strong>PHÒNG LAB IOT (TRẠM CHÍNH)</strong></div>
-                <span class="zone-metrics" id="zoneP302Metrics">145.2 PPM • 28.4°C</span>
+                <span class="zone-metrics" id="zoneP302Metrics">N/A ppm · N/A °C</span>
               </div>
-              <div class="sensor-node node-live" id="mapNodeA01" title="Trạm chính ESP32_SMOKE_N09_A01">
+              <div class="sensor-node node-unknown" id="mapNodeA01" title="Trạm chính ESP32_SMOKE_N09_A01">
                 <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
                   <path d="M12 2c-4 4-6 7.5-6 11a6 6 0 0 0 12 0c0-3.5-2-7-6-11z"/>
                 </svg>
                 <span class="node-name">ESP32_A01</span>
-                <span class="node-badge" id="mapNodeBadge">SAFE</span>
+                <span class="node-badge" id="mapNodeBadge">UNKNOWN</span>
               </div>
               <div class="actuator-marker fan-marker" id="mapFanMarker" title="Quạt hút thông gió P302">
                 <span class="fan-icon-spin" id="mapFanIcon">
@@ -311,14 +291,14 @@
             <div class="floor-zone zone-p303" id="zoneP303" data-device-id="ESP32_SMOKE_N09_A02" role="button" tabindex="0" title="Nhấp để chọn giám sát Phòng P303 (A02)">
               <div class="zone-header-row">
                 <div class="zone-label">Phòng P303<br><small>Kho Hóa Chất</small></div>
-                <span class="zone-metrics" id="zoneP303Metrics">120.0 PPM • 27.5°C</span>
+                <span class="zone-metrics" id="zoneP303Metrics">N/A ppm · N/A °C</span>
               </div>
-              <div class="sensor-node node-normal" id="mapNodeA02" title="Trạm phụ ESP32_SMOKE_N09_A02">
+              <div class="sensor-node node-unknown" id="mapNodeA02" title="Trạm phụ ESP32_SMOKE_N09_A02">
                 <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
                   <path d="M4.93 19.07A10 10 0 0 1 19.07 4.93M7.76 16.24A6 6 0 0 1 16.24 7.76M12 12h.01"/>
                 </svg>
                 <span class="node-name">ESP32_A02</span>
-                <span class="node-badge" id="mapNodeBadgeA02">SAFE</span>
+                <span class="node-badge" id="mapNodeBadgeA02">UNKNOWN</span>
               </div>
               <div class="actuator-marker fan-marker" id="mapFanMarkerA02" title="Quạt hút thông gió P303">
                 <span class="fan-icon-spin" id="mapFanIconA02">
@@ -338,14 +318,14 @@
             <div class="floor-zone zone-p304" id="zoneP304" data-device-id="ESP32_SMOKE_N09_A03" role="button" tabindex="0" title="Nhấp để chọn giám sát Phòng P304 (A03)">
               <div class="zone-header-row">
                 <div class="zone-label">Phòng P304<br><small>Khu Vực Bếp</small></div>
-                <span class="zone-metrics" id="zoneP304Metrics">125.0 PPM • 28.0°C</span>
+                <span class="zone-metrics" id="zoneP304Metrics">N/A ppm · N/A °C</span>
               </div>
-              <div class="sensor-node node-normal" id="mapNodeA03" title="Trạm phụ ESP32_SMOKE_N09_A03">
+              <div class="sensor-node node-unknown" id="mapNodeA03" title="Trạm phụ ESP32_SMOKE_N09_A03">
                 <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
                   <path d="M4.93 19.07A10 10 0 0 1 19.07 4.93M7.76 16.24A6 6 0 0 1 16.24 7.76M12 12h.01"/>
                 </svg>
                 <span class="node-name">ESP32_A03</span>
-                <span class="node-badge" id="mapNodeBadgeA03">SAFE</span>
+                <span class="node-badge" id="mapNodeBadgeA03">UNKNOWN</span>
               </div>
               <div class="actuator-marker fan-marker" id="mapFanMarkerA03" title="Quạt hút thông gió P304">
                 <span class="fan-icon-spin" id="mapFanIconA03">
@@ -369,7 +349,7 @@
                   <path d="M18 8A6 6 0 0 0 6 8c0 7-3 9-3 9h18s-3-2-3-9"/>
                   <path d="M13.73 21a2 2 0 0 1-3.46 0"/>
                 </svg>
-                <span id="corridorSirenStatus">Còi Liên vùng Zone F03: Sẵn sàng</span>
+                <span id="corridorSirenStatus">Rule 5: chưa ghi nhận lệnh sơ tán.</span>
               </div>
             </div>
           </div>
@@ -377,7 +357,7 @@
 
       </div>
 
-      <!-- RIGHT COLUMN: ACTUATORS CONTROL, RULES, TELEGRAM, AUDIT LOG -->
+      <!-- RIGHT COLUMN: ACTUATORS, RULES, SYNCED HISTORY, AUDIT LOG -->
       <div class="dash-column-right">
 
         <!-- REMOTE ACTUATOR CONTROL CONSOLE -->
@@ -392,11 +372,12 @@
                 </svg>
                 <h3>Trung tâm Điều khiển Thiết bị Chấp hành</h3>
               </div>
-              <p>Lệnh Downlink thời gian thực qua MQTT QoS 1</p>
+              <p>Lệnh gửi qua MQTT đến trạm đang chọn. Gửi lệnh chưa có nghĩa là thiết bị đã thực hiện.</p>
             </div>
             <span class="role-badge-tag" id="currentRoleBadge">Quyền: Kỹ thuật viên</span>
           </div>
 
+          <p class="command-feedback" role="status">Lệnh gần nhất: <strong id="commandStatus">Chưa có lệnh</strong></p>
           <div class="control-cards-grid">
 
             <!-- ACTUATOR 1: EXHAUST FAN -->
@@ -414,22 +395,22 @@
                   </div>
                   <div>
                     <strong>Quạt hút Khói DC 12V</strong>
-                    <span class="act-sub" id="fanTopicSub">Nhom09/smoke/cmd/fan</span>
+                    <span class="act-sub" id="fanTopicSub">Đích: trạm đang chọn</span>
                   </div>
                 </div>
-                <span class="act-state-badge off" id="badgeFanState">ĐANG TẮT</span>
+                <span class="act-state-badge off" id="badgeFanState">N/A</span>
               </div>
 
               <div class="actuator-box-body">
-                <p class="act-mode-desc">Chế độ vận hành: <strong id="lblFanMode">TỰ ĐỘNG (AUTO)</strong></p>
+                <p class="act-mode-desc">Chế độ vận hành: <strong id="lblFanMode">N/A</strong></p>
                 <div class="btn-group-controls">
                   <button class="btn btn-outline-success" id="btnFanOn" title="Bật quạt cưỡng bức">
                     Bật Quạt
                   </button>
-                  <button class="btn btn-outline-danger" id="btnFanOff" title="Tắt quạt (bị khóa nếu đang ALARM)">
+                  <button class="btn btn-outline-danger" id="btnFanOff" disabled title="Khóa khi trạm đang báo động hoặc mất kết nối">
                     Tắt Quạt
                   </button>
-                  <button class="btn btn-outline-info active" id="btnFanAuto" title="Chuyển chế độ Tự động theo FSM">
+                  <button class="btn btn-outline-info" id="btnFanAuto" title="Chuyển chế độ Tự động theo FSM">
                     Auto FSM
                   </button>
                 </div>
@@ -448,16 +429,16 @@
                   </div>
                   <div>
                     <strong>Còi hú Báo động Khẩn cấp</strong>
-                    <span class="act-sub">Nhom09/smoke/cmd/buzzer</span>
+                    <span class="act-sub">Đích: trạm đang chọn</span>
                   </div>
                 </div>
-                <span class="act-state-badge off" id="badgeBuzzerState">IM LẶNG</span>
+                <span class="act-state-badge off" id="badgeBuzzerState">N/A</span>
               </div>
 
               <div class="actuator-box-body">
-                <p class="act-mode-desc" id="lblBuzzerDesc">Còi sẵn sàng tự động phản ứng khi khói >= 400 PPM</p>
+                <p class="act-mode-desc" id="lblBuzzerDesc">Chưa có trạng thái còi từ thiết bị.</p>
                 <div class="btn-group-controls">
-                  <button class="btn btn-outline-warning" id="btnBuzzerMute" title="Tạm tắt tiếng còi 180s để xử lý hiện trường">
+                  <button class="btn btn-outline-warning" id="btnBuzzerMute" disabled title="Khóa khi trạm đang báo động hoặc mất kết nối">
                     Tắt tiếng (180s)
                   </button>
                   <button class="btn btn-outline-primary" id="btnBuzzerUnmute" title="Kích hoạt lại âm thanh còi">
@@ -492,14 +473,19 @@
                     <span class="act-sub">Rule 3 Adaptive Scheduler</span>
                   </div>
                 </div>
-                <span class="act-state-badge mode-day" id="badgeNightState">CHẾ ĐỘ NGÀY</span>
+                <span class="act-state-badge state-unknown" id="badgeNightState">Chưa có lịch</span>
               </div>
 
               <div class="actuator-box-body">
-                <p class="act-mode-desc">Ngưỡng kích hoạt: <strong id="lblThresholdDesc">400 PPM (Ban ngày)</strong></p>
+                <p class="act-mode-desc">Ngưỡng của lịch quan sát: <strong id="lblThresholdDesc">N/A</strong></p>
+                <dl class="schedule-evidence">
+                  <div><dt>Yêu cầu</dt><dd id="desiredSchedule">N/A</dd></div>
+                  <div><dt>Quan sát từ trạm</dt><dd id="observedSchedule">N/A</dd></div>
+                  <div><dt>Trạm xác nhận qua ACK</dt><dd id="confirmedSchedule">N/A</dd></div>
+                </dl>
                 <div class="scheduler-toggle-wrap">
-                  <button class="btn btn-sm btn-outline-warning active" id="btnModeDay">Ban ngày (400 PPM)</button>
-                  <button class="btn btn-sm btn-outline-primary" id="btnModeNight">Ban đêm (350 PPM)</button>
+                  <button class="btn btn-sm btn-outline-warning" id="btnModeDay">Yêu cầu lịch ngày</button>
+                  <button class="btn btn-sm btn-outline-primary" id="btnModeNight">Yêu cầu lịch đêm</button>
                 </div>
               </div>
             </div>
@@ -507,7 +493,7 @@
           </div>
         </div>
 
-        <!-- TUẦN 7: BUSINESS RULES & ABNORMAL SCENARIOS MANAGEMENT CONSOLE -->
+        <!-- Reference rules for the selected firmware and Node-RED contract -->
         <div class="glass-panel week7-panel" id="panelWeek7Rules">
           <div class="panel-header">
             <div class="header-title-group">
@@ -519,11 +505,11 @@
                   <line x1="16" y1="17" x2="8" y2="17"/>
                   <polyline points="10 9 9 9 8 9"/>
                 </svg>
-                <h3>Quản trị Quy tắc Tự động & Sự cố (Tuần 7)</h3>
+                <h3>Quy tắc cảnh báo và chẩn đoán</h3>
               </div>
-              <p>5 Business Automation Rules & Bộ Chẩn đoán Sức khỏe Phần cứng</p>
+              <p>Quy tắc tham chiếu; không biểu thị sự cố đang xảy ra.</p>
             </div>
-            <span class="badge-tag week7-tag">Milestone Tuần 7</span>
+            <span class="badge-tag week7-tag">Node-RED</span>
           </div>
 
           <!-- 5 BUSINESS RULES MATRIX -->
@@ -533,21 +519,21 @@
                 <span class="rule-code">RULE 1</span>
                 <div>
                   <strong>Đa cảm biến tương quan (Multi-Sensor Rate-of-Rise)</strong>
-                  <p class="rule-desc">Khói ≥ 400 PPM + Gia tốc nhiệt dT/dt ≥ 3°C/phút → Khẳng định cháy thật (Real Fire), kích hoạt Full Alarm bỏ qua trễ lọc.</p>
+                  <p class="rule-desc">Khi đã phát hiện khói và DHT hợp lệ, nhiệt tăng ≥ 3 °C/phút hoặc đạt ≥ 50 °C: Node-RED bật quạt tự động và mở còi tại trạm. Đây không phải lệnh sơ tán.</p>
                 </div>
               </div>
-              <span class="rule-status-badge active">ACTIVE</span>
+
             </div>
 
             <div class="rule-item active">
               <div class="rule-info">
                 <span class="rule-code">RULE 2</span>
                 <div>
-                  <strong>Chống Báo động giả & Lọc khói thoáng qua (&lt; 10s)</strong>
-                  <p class="rule-desc">Khói ≥ 400 PPM nhưng nhiệt độ &lt; 35°C và t &lt; 10s (khói thuốc/nấu ăn) → Chỉ bật quạt thông gió, ngắt còi hú tránh hoảng loạn.</p>
+                  <strong>Thông gió khi có khói, chưa xác nhận nhiệt</strong>
+                  <p class="rule-desc">Khi khói tăng nhưng chưa đủ bằng chứng nhiệt cho Rule 1, Node-RED có thể bật quạt tự động. Rule 2 không gửi lệnh tắt còi.</p>
                 </div>
               </div>
-              <span class="rule-status-badge active">ACTIVE</span>
+
             </div>
 
             <div class="rule-item active">
@@ -555,10 +541,10 @@
                 <span class="rule-code">RULE 3</span>
                 <div>
                   <strong>Ngưỡng nhạy Thích ứng Ngày/Đêm (Adaptive Day/Night)</strong>
-                  <p class="rule-desc">Ngày: 400/300 PPM. Đêm (22h-06h): Tự động hạ ngưỡng 350/250 PPM để bảo vệ tối đa tính mạng khi người dân đang ngủ.</p>
+                  <p class="rule-desc">Giờ Việt Nam (UTC+07). Ngày: 400/300 ppm. Đêm từ 22:00 đến trước 06:00: 350/262.5 ppm. Cặp số lần lượt là ngưỡng báo động và phục hồi.</p>
                 </div>
               </div>
-              <span class="rule-status-badge active">ACTIVE</span>
+
             </div>
 
             <div class="rule-item active">
@@ -566,21 +552,21 @@
                 <span class="rule-code">RULE 4</span>
                 <div>
                   <strong>Thông gió Cưỡng bức & Trễ Phục hồi 30s (Post-Purge Cooldown)</strong>
-                  <p class="rule-desc">Sau khi khói hạ về an toàn (≤ 300 PPM), quạt duy trì chạy thêm 30 giây để hút sạch khí độc tích tụ trước khi về IDLE.</p>
+                  <p class="rule-desc">Trạm có thể chuyển sang COOLDOWN sau khi xác minh phục hồi. Dashboard không tự hạ chốt ALARM theo thời gian.</p>
                 </div>
               </div>
-              <span class="rule-status-badge active">ACTIVE</span>
+
             </div>
 
             <div class="rule-item active">
               <div class="rule-info">
                 <span class="rule-code">RULE 5</span>
                 <div>
-                  <strong>Cảnh báo Thoát hiểm Liên vùng (Cross-Zone Broadcast)</strong>
-                  <p class="rule-desc">Khi khói tại P302 ≥ 600 PPM liên tục quá 15s → Tự động phát lệnh Broadcast hú còi toàn bộ Hành lang Tầng 3 (Zone F03).</p>
+                  <strong>Sơ tán liên vùng theo trạm đích</strong>
+                  <p class="rule-desc">Khi khói vượt 600 ppm, Node-RED gửi lệnh sơ tán tới từng trạm đích khác cùng tầng, cùng tòa. Chỉ lệnh có cmd_class = CMD-ZONE-EVACUATION mới bật chỉ báo sơ tán.</p>
                 </div>
               </div>
-              <span class="rule-status-badge active">ACTIVE</span>
+
             </div>
           </div>
 
@@ -595,100 +581,45 @@
             <div class="health-grid">
               <div class="health-card">
                 <span class="health-label">Cảm biến Khói MQ-2</span>
-                <strong id="healthMq2Status" class="health-val ok">● ADC BÌNH THƯỜNG</strong>
+                <strong id="healthMq2Status" class="health-val">N/A</strong>
               </div>
               <div class="health-card">
                 <span class="health-label">Cảm biến DHT22</span>
-                <strong id="healthDhtStatus" class="health-val ok">● 1-WIRE KẾT NỐI</strong>
+                <strong id="healthDhtStatus" class="health-val">N/A</strong>
               </div>
               <div class="health-card">
                 <span class="health-label">Watchdog Heartbeat</span>
-                <strong id="healthWatchdogStatus" class="health-val ok">● PING 10s (ALIVE)</strong>
+                <strong id="healthWatchdogStatus" class="health-val">N/A</strong>
               </div>
               <div class="health-card">
                 <span class="health-label">Rơ-le Quạt Chấp hành</span>
-                <strong id="healthActuatorStatus" class="health-val ok">● PHẢN HỒI ACK</strong>
+                <strong id="healthActuatorStatus" class="health-val">N/A</strong>
               </div>
             </div>
           </div>
 
-          <!-- FAULT INJECTION SANDBOX -->
-          <div class="fault-sandbox-wrap">
-            <div class="matrix-title">
-              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-                <path d="M14.7 6.3a1 1 0 0 0 0 1.4l1.6 1.6a1 1 0 0 0 1.4 0l3.77-3.77a6 6 0 0 1-7.94 7.94l-6.91 6.91a2.12 2.12 0 0 1-3-3l6.91-6.91a6 6 0 0 1 7.94-7.94l-3.76 3.76z"/>
-              </svg>
-              Bộ Giả lập Sự cố Bất thường (Fault Injection)
-            </div>
-            <p class="sandbox-desc">Kích hoạt kịch bản để kiểm tra cơ chế Fail-Safe tự động của trạm ESP32:</p>
-            <div class="sandbox-buttons-grid">
-              <button class="btn btn-sm btn-outline-danger" id="btnFaultMq2">Đứt dây MQ-2</button>
-              <button class="btn btn-sm btn-outline-danger" id="btnFaultDht">Lỗi DHT22 (NaN)</button>
-              <button class="btn btn-sm btn-outline-warning" id="btnFaultActuator">Kẹt Rơ-le Quạt</button>
-              <button class="btn btn-sm btn-outline-info" id="btnSyncBuffer">Đồng bộ Buffer 20</button>
-              <button class="btn btn-sm btn-solid-success" id="btnClearAllFaults">Xóa lỗi (Khôi phục)</button>
-            </div>
-          </div>
         </div>
 
-        <!-- TELEGRAM BOT ALERTING INTEGRATION -->
-        <div class="glass-panel telegram-panel">
+        <section class="glass-panel" aria-labelledby="historyHeading">
           <div class="panel-header">
             <div class="header-title-group">
-              <div class="title-with-icon">
-                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-                  <line x1="22" y1="2" x2="11" y2="13"/>
-                  <polygon points="22 2 15 22 11 13 2 9 22 2"/>
-                </svg>
-                <h3>Kênh Thông báo Khẩn cấp Telegram Bot</h3>
-              </div>
-              <p>Tự động phát thông báo thời gian thực tới đội phản ứng nhanh</p>
+              <h3 id="historyHeading">Lịch sử đồng bộ</h3>
+              <p>Tối đa 200 bản ghi mỗi nhóm. Dữ liệu này không thay đổi số đo hay trạng thái hiện tại.</p>
             </div>
-            <span class="badge-telegram-ready">Bot Online</span>
+            <label class="history-filter">Nguồn
+              <select id="historyBucket" class="select-sm">
+                <option value="selected">Trạm đang chọn</option>
+                <option value="anonymous">Không định danh</option>
+              </select>
+            </label>
           </div>
-
-          <div class="telegram-body">
-            <!-- Simulated Telegram Phone View -->
-            <div class="telegram-chat-window">
-              <div class="tg-chat-header">
-                <div class="tg-bot-avatar">
-                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-                    <rect x="3" y="11" width="18" height="10" rx="2"/>
-                    <circle cx="12" cy="5" r="2"/>
-                    <path d="M12 7v4"/>
-                    <line x1="8" y1="16" x2="8" y2="16"/>
-                    <line x1="16" y1="16" x2="16" y2="16"/>
-                  </svg>
-                </div>
-                <div class="tg-bot-meta">
-                  <strong>@HUIT_FireAlert_N09_Bot</strong>
-                  <span>Hệ thống Giám sát & Báo cháy Tự động 24/7</span>
-                </div>
-              </div>
-              <div class="tg-messages-list" id="tgMessagesList">
-                <div class="tg-msg tg-bot-msg">
-                  <div class="tg-msg-time">Hệ thống khởi động</div>
-                  <div class="tg-msg-bubble">
-                    <strong>HỆ THỐNG BÁO KHÓI HOẠT ĐỘNG</strong><br>
-                    Trạm: <code>ESP32_SMOKE_N09_A01</code><br>
-                    Vị trí: Phòng P302 - Tầng 3 HUIT<br>
-                    Trạng thái: SAFE (An toàn)<br>
-                    Khói: 145 PPM | Nhiệt độ: 28.4°C
-                  </div>
-                </div>
-              </div>
-            </div>
-
-            <div class="telegram-actions">
-              <button class="btn btn-sm btn-solid-primary" id="btnTestTgAlert">
-                Bắn Cảnh báo Khẩn cấp thử nghiệm
-              </button>
-              <button class="btn btn-sm btn-outline-secondary" id="btnClearTgHistory">
-                Xóa tin nhắn
-              </button>
-            </div>
+          <div class="audit-table-wrap">
+            <table class="audit-table" aria-labelledby="historyHeading">
+              <thead><tr><th scope="col">Boot ID</th><th scope="col">Seq</th><th scope="col">Sự kiện</th><th scope="col">Khói (ppm)</th></tr></thead>
+              <tbody id="historyTableBody"><tr><td colspan="4">Chưa có bản ghi.</td></tr></tbody>
+            </table>
           </div>
-        </div>
+        </section>
 
         <!-- AUDIT TRAIL / EVENT LOG PANEL -->
         <div class="glass-panel audit-panel">
@@ -704,10 +635,10 @@
                 </svg>
                 <h3>Nhật ký Sự kiện & Kiểm toán An toàn (Audit Trail)</h3>
               </div>
-              <p>Lưu trữ bộ đệm vòng & đồng bộ <code>logs/event_history.log</code></p>
+              <p>Các sự kiện Web quan sát được trong phiên này.</p>
             </div>
             <div class="audit-filters">
-              <select id="logFilterLevel" class="select-sm">
+              <select aria-label="Lọc nhật ký theo mức độ" id="logFilterLevel" class="select-sm">
                 <option value="ALL">Tất cả cấp độ</option>
                 <option value="CRITICAL">CRITICAL</option>
                 <option value="WARN">WARN</option>
@@ -741,96 +672,11 @@
     </div>
   </main>
 
-  <!-- MODAL: INTERACTIVE SIMULATOR (Dành cho việc chấm điểm / Demo kiểm thử) -->
-  <div class="modal-overlay" id="simModal">
-    <div class="modal-content glass-panel">
-      <div class="modal-header">
-        <div class="modal-title">
-          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-            <line x1="4" y1="21" x2="4" y2="14"/>
-            <line x1="4" y1="10" x2="4" y2="3"/>
-            <line x1="12" y1="21" x2="12" y2="12"/>
-            <line x1="12" y1="8" x2="12" y2="3"/>
-            <line x1="20" y1="21" x2="20" y2="16"/>
-            <line x1="20" y1="12" x2="20" y2="3"/>
-            <line x1="1" y1="14" x2="7" y2="14"/>
-            <line x1="9" y1="8" x2="15" y2="8"/>
-            <line x1="17" y1="16" x2="23" y2="16"/>
-          </svg>
-          <div>
-            <h3>BẢNG ĐIỀU KHIỂN GIẢ LẬP ĐẦU VÀO CẢM BIẾN (TEST BENCH)</h3>
-            <p>Hội đồng Giảng viên chủ động thay đổi thông số kiểm chứng phản ứng Tầng 4</p>
-          </div>
-        </div>
-        <button class="btn-close-modal" id="btnCloseSimModal">&times;</button>
-      </div>
-
-      <div class="modal-body">
-        <div class="sim-row">
-          <label for="simTargetRoom">Phòng / Trạm Kiểm thử (Đồng bộ tới EMQX &amp; Node-RED):</label>
-          <select id="simTargetRoom" class="sim-select">
-            <option value="ESP32_SMOKE_N09_A01">Phòng P302 - Phòng Lab IoT (ESP32_SMOKE_N09_A01)</option>
-            <option value="ESP32_SMOKE_N09_A02">Phòng P303 - Kho Hóa Chất (ESP32_SMOKE_N09_A02)</option>
-            <option value="ESP32_SMOKE_N09_A03">Phòng P304 - Khu Vực Bếp (ESP32_SMOKE_N09_A03)</option>
-          </select>
-          <div class="toggle-wrap">
-            <button class="btn btn-sm btn-outline-primary" id="btnSyncAuth3Rooms" title="Gửi Auth V2 để đăng ký cả 3 phòng vào Fleet của Node-RED">Auth 3 Phòng (Node-RED)</button>
-            <button class="btn btn-sm btn-outline-success" id="btnSimResetAll" title="Đưa cả 3 phòng về 120 PPM SAFE để sẵn sàng lượt test mới">Reset 3 Phòng SAFE</button>
-          </div>
-        </div>
-
-        <div class="sim-row">
-          <label>Nồng độ Khói MQ-2 (PPM): <strong id="simLblSmoke">145 PPM</strong></label>
-          <div class="slider-wrap">
-            <input type="range" id="simSliderSmoke" min="50" max="950" value="145" step="5">
-          </div>
-          <div class="preset-buttons">
-            <button class="btn btn-xs btn-outline-success" onclick="setSimPreset(120, 27)">An toàn (120 PPM)</button>
-            <button class="btn btn-xs btn-outline-warning" onclick="setSimPreset(320, 32)">Cảnh giác (320 PPM)</button>
-            <button class="btn btn-xs btn-outline-danger" onclick="setSimPreset(550, 48)">Báo động (550 PPM)</button>
-            <button class="btn btn-xs btn-solid-danger" onclick="setSimPreset(650, 52)">Rule 5 Sơ tán (650 PPM)</button>
-            <button class="btn btn-xs btn-outline-primary" onclick="setSimPreset(270, 29)">Hạ khói Cooldown (270 PPM)</button>
-          </div>
-        </div>
-
-        <div class="sim-row">
-          <label>Nhiệt độ DHT22 (°C): <strong id="simLblTemp">28.4 °C</strong></label>
-          <div class="slider-wrap">
-            <input type="range" id="simSliderTemp" min="15" max="75" value="28.4" step="0.5">
-          </div>
-          <div class="toggle-wrap">
-            <button class="btn btn-sm btn-solid-primary" id="btnPublishSimTelemetry">Phát Telemetry lên MQTT ngay</button>
-          </div>
-        </div>
-
-        <div class="sim-row">
-          <label>Mô phỏng Mất kết nối Trạm (Watchdog Timeout / LWT):</label>
-          <div class="toggle-wrap">
-            <button class="btn btn-sm btn-outline-danger" id="btnSimDisconnect">Gửi LWT Đứt mạng Trạm đang chọn</button>
-            <button class="btn btn-sm btn-outline-success" id="btnSimReconnect">Gửi LWT Khôi phục Kết nối</button>
-          </div>
-        </div>
-
-        <div class="sim-row">
-          <label>Nguồn Dữ liệu Hoạt động:</label>
-          <div class="source-select-wrap">
-            <label><input type="radio" name="dataSource" value="mqtt" checked> MQTT WebSocket Thật (Đồng bộ đa nền tảng)</label>
-            <label><input type="radio" name="dataSource" value="sim"> Local Preview (Chỉ giao diện khi offline)</label>
-          </div>
-        </div>
-      </div>
-
-      <div class="modal-footer">
-        <button class="btn btn-solid-primary" id="btnApplySim">Đóng Bảng Giả lập</button>
-      </div>
-    </div>
-  </div>
-
   <!-- TOAST NOTIFICATION CONTAINER -->
-  <div class="toast-container" id="toastContainer"></div>
+  <div class="toast-container" id="toastContainer" role="status"></div>
 
   <!-- APPLICATION LOGIC -->
   <script src="util.js"></script>
-  <script src="app.js?v=light_academic_v2"></script>
+  <script src="app.js?v=3b"></script>
 </body>
 </html>
