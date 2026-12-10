@@ -652,3 +652,121 @@ input:focus-visible,select:focus-visible {outline: 2px solid var(--mint); outlin
   .tool-row {gap: 5px;}
   .tool-row button {padding: 6px;}
 }
+
+/* Both panes use the same host; resizing the layout resizes the R3F canvas. */
+.top-actions,.pane-actions,.wire-filters,.clock-buttons {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.top-actions .link[aria-pressed=true] {
+  border-color: var(--mint);
+  background: #234b3c;
+  color: #c0f6d7;
+}
+.twin-layout.is-split {
+  display: grid;
+  grid-template-columns: minmax(0,3fr) minmax(0,2fr);
+  gap: 14px;
+  align-items: start;
+}
+.twin-layout.split-equal.is-split {grid-template-columns: repeat(2,minmax(0,1fr));}
+.is-split .workspace {grid-template-columns: minmax(0,1fr); min-width: 0;}
+.is-split .cards {grid-template-columns: repeat(auto-fit,minmax(min(165px,100%),1fr)); align-items: start;}
+.scada-pane,.demo-console {
+  min-width: 0;
+  overflow: hidden;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--panel);
+}
+.scada-pane {position: sticky; top: 8px; display: flex; flex-direction: column;}
+.scada-head,.demo-intro,.demo-tabs {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 10px;
+}
+.scada-head,.demo-heading {padding: 12px 16px; border-bottom: 1px solid var(--line);}
+.scada-head h2,.demo-heading h2 {font-size: 19px;}
+.scada-head small,.demo-body p,.chaos-row small,.preset-list small {color: var(--muted);}
+.scada-head small {font: 10px/1.4 var(--mono);}
+.scada-pane iframe {width: 100%; height: clamp(420px,72vh,900px); border: 0; background: #10191f;}
+.pane-actions a,.pane-actions button,.demo-intro button,.infra-card button,.demo-body select,.infra-card input {
+  padding: 6px 9px;
+  border: 1px solid #45606a;
+  border-radius: 5px;
+  background: #23343d;
+  color: #e4efed;
+  font: 500 12px/1.5 system-ui,sans-serif;
+}
+.pane-actions a {text-decoration: none;}
+.demo-console {margin-top: 16px;}
+.demo-heading {padding-top: 14px; border-bottom: 0;}
+.demo-tabs {justify-content: flex-start; gap: 3px; padding: 0 12px; border-bottom: 1px solid var(--line);}
+.demo-tabs button {
+  padding: 9px 10px;
+  border: 0;
+  border-bottom: 2px solid transparent;
+  background: transparent;
+  color: #b9cacf;
+  font: 600 13px system-ui,sans-serif;
+}
+.demo-tabs button[aria-selected=true] {border-bottom-color: var(--mint); color: #bff6dc;}
+.demo-tabs button:focus-visible {outline-offset: -3px;}
+.wire-count,.preset-number {font: 600 11px var(--mono); color: #a2c7bc;}
+.wire-count {margin-left: 5px;}
+.demo-body {padding: 13px 16px;}
+.demo-body h3,.demo-body h4 {margin: 0; font-size: 15px;}
+.demo-body p {font-size: 12px; margin: 3px 0 6px; line-height: 1.5;}
+.demo-intro {margin-bottom: 13px;}
+.scenario-groups {display: grid; grid-template-columns: 2fr 1fr 1fr 1fr; align-items: start; gap: 13px;}
+.scenario-group h4,.infra-card legend {font-size: 12px; color: var(--mint); margin-bottom: 6px;}
+.preset-list {display: grid; gap: 5px;}
+.preset-list button {
+  display: flex; align-items: baseline; gap: 9px; text-align: left;
+  padding: 8px 9px;
+  border: 1px solid #394f57; border-radius: 5px;
+  background: #203039; overflow-wrap: anywhere;
+}
+.preset-list strong,.preset-list small {display: block;}
+.preset-list strong {font-size: 13px;}
+.preset-list small,.chaos-row small {font-size: 11px; line-height: 1.45;}
+.preset-list button:not(:disabled):hover,.infra-card button:not(:disabled):hover,.demo-intro button:not(:disabled):hover,
+.pane-actions a:hover,.pane-actions button:hover {border-color: #72a392; background: #2a413f;}
+.infra-grid {display: grid; grid-template-columns: 1.15fr 1fr 1fr; gap: 12px;}
+.infra-card {padding: 12px; min-width: 0; border: 1px solid var(--line); border-radius: 6px;}
+.infra-card h3 {margin-bottom: 6px;}
+.field-label,.wire-filters label {display: inline-flex; align-items: center; gap: 6px; font-size: 12px;}
+.boot-id code {color: #c1e7da;}
+.infra-card fieldset {border: 0; margin: 6px 0 0; padding: 0; display: flex; gap: 6px; flex-wrap: wrap;}
+.infra-card button[aria-pressed=true] {color: #cff4df; border-color: #60987f;}
+.chaos-row {border-top: 1px solid var(--line); padding-top: 6px; margin-top: 8px;}
+.chaos-row small {display: block; margin-top: 4px;}
+.clock-buttons {margin-top: 8px;}
+.wire-list {list-style: none; margin: 0; padding: 0; max-height: 430px; overflow: auto;}
+.wire-list li {border-top: 1px solid var(--line);}
+.wire-list summary {cursor: pointer; padding: 6px 2px; overflow-wrap: anywhere; font: 12px/1.5 var(--mono);}
+.wire-list summary > * {margin-right: 10px;}
+.wire-list time,.wire-list small {color: var(--muted);}
+.wire-list b {color: var(--mint);}
+.wire-list pre {margin: 0 0 7px; padding: 9px; white-space: pre-wrap; overflow-wrap: anywhere; background: #101e24; font: 12px/1.5 var(--mono);}
+.wire-empty {padding: 10px; border: 1px dashed var(--line); border-radius: 6px;}
+@media (max-width:960px) {
+  .twin-layout.is-split,.twin-layout.split-equal.is-split {grid-template-columns: minmax(0,1fr);}
+  .scada-pane {position: static;}
+  .scada-pane iframe {height: min(650px,76vh);}
+  .scenario-groups {grid-template-columns: repeat(2,minmax(0,1fr));}
+  .infra-grid {grid-template-columns: repeat(auto-fit,minmax(min(220px,100%),1fr));}
+}
+@media (max-width:740px) {
+  .top {flex-wrap: wrap; gap: 8px;}
+  .demo-body,.scada-head {padding: 10px;}
+  .demo-tabs {padding: 0 6px;}
+  .demo-tabs button {padding: 7px; font-size: 12px;}
+}
+@media (max-width:440px) {
+  .scenario-groups {grid-template-columns: 1fr;}
+}

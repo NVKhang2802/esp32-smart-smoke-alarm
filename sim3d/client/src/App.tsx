@@ -5,6 +5,16 @@ import { buildMoveEntity, buildPlaceFire, buildPlacePerson, buildUpdateFire, bui
 import { BuzzerAudioEngine, selectBuzzerTone } from './audio/buzzerAudio';
 import { dayPeriod, formatReading, type SimFire, type SimPhysicsRoom, type SimStation } from './types/sim';
 
+import { InfraChaosPanel, ScadaSplitPane, ScenarioDeckPanel, WireMonitorPanel } from './components/DemoPanels';
+import type { DemoCommand } from './demo/demoControls';
+
+const demoTabs = [
+  {id:'scenarios', label:'10 Kịch bản Demo 1-Click'},
+  {id:'infra', label:'Hạ tầng, Chaos & Đồng hồ'},
+  {id:'wire', label:'Gói tin Wire Công khai'},
+] as const;
+type DemoTab = typeof demoTabs[number]['id'];
+
 const client=createSimClient();
 const dateFmt = new Intl.DateTimeFormat('vi-VN',{day:'2-digit',month:'2-digit',year:'numeric',timeZone:'Asia/Ho_Chi_Minh'});
 const timeFmt = new Intl.DateTimeFormat('vi-VN',{hour:'2-digit',minute:'2-digit',second:'2-digit',hour12:false,timeZone:'Asia/Ho_Chi_Minh'});
@@ -143,6 +153,10 @@ export default function App() {
   const [notice,setNotice]=useState(''),[pending,setPending]=useState(0);
   const [tool,setTool]=useState<ToolMode>('select'),[selection,setSelection]=useState<Selection>(null);
   const [personIdleRoam,setPersonIdleRoam]=useState(false);
+  const [split,setSplit]=useState(false), [equalSplit,setEqualSplit]=useState(false);
+  const [demoTab,setDemoTab]=useState<DemoTab>('scenarios');
+  const splitToggle=useRef<HTMLButtonElement>(null);
+  const demoLock=useRef(false);
   const requestNo=useRef(0);
   useEffect(()=>{
     // Clear obsolete IDs even if a disconnect and the next snapshot are batched by React.
@@ -179,21 +193,35 @@ export default function App() {
     window.addEventListener('keydown',key);
     return ()=>window.removeEventListener('keydown',key);
   },[remove,selection]);
-  const a01='ESP32_SMOKE_N09_A01';
-  const first=s?.physics.rooms.find(r=>r.deviceId===a01);
-  const actions: [Glyph,string,string,Record<string,unknown>][] = [
-    ['fire','Thả lửa nhỏ','addFire',{roomId:'P302'}],
-    ['drop','Dập toàn bộ lửa','runScenario',{scenario:'extinguish'}],
-    ['person','Thêm người','addPerson',{roomId:'P302'}],
-    ['wire',first ? (first.wires.mq2?'Nối dây MQ-2':'Cắt dây MQ-2') : 'Dây MQ-2','setWireCut',{deviceId:a01,sensor:'mq2',cut:!first?.wires.mq2}],
-    ['press','Bấm nút hộp A01','pressButton',{deviceId:a01}],
-    ['pulse','Preset cross-zone','runScenario',{scenario:'cross-zone'}],
-  ];
+  const runDemo=useCallback(async(commands:readonly DemoCommand[], label:string)=>{
+    const live=client.getState();
+    if(demoLock.current || !live.connected || !live.snapshot || !commands.length) return;
+    demoLock.current=true;
+    const seq=++requestNo.current;
+    let completed=0;
+    setPending(n=>n+1);
+    try {
+      for(const {op,payload} of commands) {
+        if(seq===requestNo.current) setNotice('Đang gửi: '+label+' ('+(completed+1)+'/'+commands.length+')');
+        // Only advance after this command's correlated result. Rejection/disconnect aborts the sequence.
+        await client.sendCommand(op,payload);
+        completed++;
+      }
+      if(seq===requestNo.current) setNotice('Host đã nhận: '+label+' ('+completed+'/'+commands.length+')');
+    } catch(e) {
+      if(seq===requestNo.current) setNotice('Đã dừng '+label+' ('+completed+'/'+commands.length+'). '+(e instanceof Error?e.message:'Không thể gửi lệnh.'));
+    } finally {demoLock.current=false; setPending(n=>n-1);}
+  },[]);
+  const demoProps={snapshot:ready?s:null,disabled:!ready || busy,run:runDemo};
   return <div className="shell">
     <header className="top">
       <div className="brand"><span className="mark"><Icon name="layers"/></span><div><div className="eyebrow">HUIT <span>/</span> PHÒNG THÍ NGHIỆM IoT</div>
         <h1>ESP32 Smart Smoke Alarm <em>·</em> <span>3D Digital Twin</span></h1></div></div>
-      <a className="link" href="/scada-bridge.html" target="_blank" rel="noopener noreferrer"><Icon name="panel"/>Web SCADA<Icon name="external"/></a>
+      <nav className="top-actions" aria-label="Chế độ hiển thị">
+        <button ref={splitToggle} className="link" aria-pressed={split} onClick={()=>setSplit(v=>!v)}>
+          <Icon name="panel"/>Split-Screen SCADA</button>
+        <a className="link" href="/scada-bridge.html" target="_blank" rel="noopener noreferrer">Web SCADA<Icon name="external"/></a>
+      </nav>
     </header>
     <main>
       <div className="toolbar">
@@ -204,6 +232,7 @@ export default function App() {
           <div className="speeds">{([1,2,5] as const).map(v=><button key={v} aria-pressed={s?.speed===v} disabled={!ready||busy} onClick={()=>void issue('setSpeed',{speed:v},v+'×')}>{v}×</button>)}</div>
         </div>
       </div>
+      <div className={'twin-layout'+(split?' is-split':'')+(equalSplit?' split-equal':'')}>
       <div className="workspace">
         <section className="view"><div className="section-head"><div><div className="eyebrow">TẦNG 03 <span>/</span> DIGITAL TWIN</div><h2>Không gian mô phỏng</h2></div><span className="mode"><Icon name="cube"/> 3D</span></div>
           <div className="tool-dock">
@@ -250,9 +279,26 @@ export default function App() {
             {!s && <div className="empty">Chưa có snapshot. Chờ host mô phỏng trên máy này.</div>}</div>
         </aside>
       </div>
-      <section className="quick"><div className="quick-text"><div className="eyebrow">SIM CONTROL</div><h2>Thử nhanh</h2><small>Thao tác trên mô phỏng cục bộ.</small></div>
-        <div className="commands">{actions.map(([icon,label,op,payload])=><button key={op+label} disabled={!ready||busy||(op==='setWireCut'&&!first)} onClick={()=>void issue(op,payload,label)}><Icon name={icon}/>{label}</button>)}
-          {(['night','day'] as const).map((scenario,i)=><button key={scenario} disabled={!ready||busy} onClick={()=>void issue('runScenario',{scenario},i?'06:00':'22:00')}><Icon name="clock"/>{i?'Nhảy 06:00':'Nhảy 22:00'}</button>)}</div>
+      {split && <ScadaSplitPane equal={equalSplit} onRatio={()=>setEqualSplit(v=>!v)}
+        onClose={()=>{setSplit(false); splitToggle.current?.focus();}}/>}
+      </div>
+      <section className="demo-console" aria-label="Bàn điều khiển demo">
+        <div className="demo-heading"><span className="eyebrow">BÀN ĐIỀU KHIỂN / DEMO NGOẠI TUYẾN</span>
+          <h2>Điều phối mô phỏng</h2></div>
+        <div className="demo-tabs" role="tablist" aria-label="Bảng điều phối">{demoTabs.map(({id,label},i)=>
+          <button key={id} role="tab" id={'demo-tab-'+id} aria-controls={'demo-panel-'+id}
+            aria-selected={demoTab===id} tabIndex={demoTab===id?0:-1} onClick={()=>setDemoTab(id)}
+            onKeyDown={e=>{
+              const next=e.key==='ArrowRight'?(i+1)%3:e.key==='ArrowLeft'?(i+2)%3:e.key==='Home'?0:e.key==='End'?2:-1;
+              if(next<0) return;
+              e.preventDefault(); const target=demoTabs[next].id; setDemoTab(target);
+              document.getElementById('demo-tab-'+target)?.focus();
+            }}>{label}{id==='wire' && <span className="wire-count">{s?.events.length??'—'}</span>}</button>)}</div>
+        {demoTabs.map(({id})=><div role="tabpanel" id={'demo-panel-'+id} aria-labelledby={'demo-tab-'+id}
+          hidden={demoTab!==id} key={id} tabIndex={0}>
+          {demoTab===id && (id==='scenarios' ? <ScenarioDeckPanel {...demoProps}/> :
+            id==='infra' ? <InfraChaosPanel {...demoProps}/> : <WireMonitorPanel snapshot={demoProps.snapshot}/>)}
+        </div>)}
       </section>
       <footer><span role="status">{error??(notice||'Sẵn sàng khi nhận snapshot từ host.')}</span><span className="footer-code">F03 / SIMULATION HOST</span></footer>
     </main>

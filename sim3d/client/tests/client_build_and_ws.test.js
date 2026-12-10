@@ -313,3 +313,187 @@ test('3D3-06 | real loopback WS: cross-room releases, fire deletion, recovery an
     }
   } finally { client.stop(); await server.close(); }
 });
+
+const scenarioKeys = ['small-fire', 'smoke-only', 'hot-fire', 'cross-zone', 'extinguish',
+  'mq2-fault', 'dht-fault', 'wifi-gap', 'night', 'day'];
+const makeCommand = (op, payload = {}) => ({ op, payload });
+
+test('3D4-07 | host catalog, safe infra builders, local civil time and lossless public wire', async () => {
+  const d = await import('../src/demo/demoControls.ts');
+  const { scenarios } = require('../../server/runtime.js');
+  assert.deepEqual(scenarios, scenarioKeys);
+  assert.deepEqual(d.DEMO_SCENARIOS.map(x => x.key), scenarios);
+  for (const preset of d.DEMO_SCENARIOS) {
+    assert.ok(preset.title.trim() && preset.summary.trim());
+    assert.ok(['fire', 'fault', 'infra', 'schedule'].includes(preset.group));
+  }
+  assert.deepEqual(d.availableScenarios(null), []);
+  assert.deepEqual(d.availableScenarios({ scenarios: ['day', 'cross-zone', 'unknown'] }).map(x => x.key),
+    ['cross-zone', 'day']);
+  for (const on of [true, false]) {
+    assert.deepEqual(d.buildWifiToggle(A01, on), makeCommand('setWifiOnline', { deviceId: A01, online: !on }));
+    for (const key of ['holdWebAck', 'dropWebEvac']) {
+      assert.deepEqual(d.buildChaosToggle(key, on), makeCommand('setChaos', { [key]: !on }));
+    }
+    assert.deepEqual(d.buildBrokerToggle(on), makeCommand(on ? 'brokerClose' : 'brokerReconnect'));
+  }
+  assert.deepEqual(d.buildReboot(A01), makeCommand('rebootStation', { deviceId: A01 }));
+  const zero = { ppm: 0, temp: 0, hum: 0 }, normal = { ppm: 0, temp: 25, hum: 50 };
+  for (const [name, env] of [['zero', zero], ['normal', normal]]) {
+    assert.deepEqual(d.buildBaseEnvPreset(A01, name), makeCommand('setBaseEnv', { deviceId: A01, ...env }));
+  }
+  assert.equal(d.buildClockIsoHcm('2028-02-29', '22:00'), '2028-02-29T22:00:00+07:00');
+  for (const [date, time] of [['2027-02-29', '22:00'], ['2026-04-31', '06:00'],
+    ['2026-01-01', '24:00'], ['2026-01-01', '10:60'], ['', '22:00']]) {
+    assert.equal(d.buildClockIsoHcm(date, time), null);
+  }
+  const initial = { scenarios, brokerOnline: true, chaos: { dropWebEvac: false, holdWebAck: false },
+    stations: [{ deviceId: A01, wifi: true }], physics: {
+      rooms: [{ roomId: 'P302', deviceId: A01, wires: { mq2: false, dht: false }, baseEnv: normal }], fires: [] } };
+  const extinguish = makeCommand('runScenario', { scenario: 'extinguish' });
+  assert.deepEqual(d.buildCleanupCommands(initial), [extinguish]);
+  const dirty = structuredClone(initial);
+  dirty.chaos = { dropWebEvac: true, holdWebAck: true };
+  dirty.brokerOnline = false; dirty.stations[0].wifi = false;
+  Object.assign(dirty.physics.rooms[0], { wires: { mq2: true, dht: true }, baseEnv: zero });
+  const expected = [extinguish, ...['dropWebEvac', 'holdWebAck'].map(k => makeCommand('setChaos', { [k]: false })),
+    makeCommand('brokerReconnect'), makeCommand('setWifiOnline', { deviceId: A01, online: true }),
+    ...['mq2', 'dht'].map(sensor => makeCommand('setWireCut', { deviceId: A01, sensor, cut: false })),
+    makeCommand('setBaseEnv', { deviceId: A01, ...normal })];
+  const cleanup = d.buildCleanupCommands(dirty);
+  assert.deepEqual(cleanup, expected);
+  const prefix = id => 'Nhom09/smoke/v2/HUIT_A/F03/P30' + (Number(id.at(-1)) + 1) + '/' + id;
+  const A02 = A01.replace('A01', 'A02');
+  // Include noncanonical spacing and unquoted wide integers. Neither may change during filtering or display.
+  const history = '{ "device_id": "' + A02 + '", "seq": 9007199254740993, "event_id": 18446744073709551615 }';
+  const packet = (topic, wire, nowMs) => ({ from: 'firmware', topic, wire, nowMs, qos: 1, retain: false });
+  const rows = [packet(prefix(A01) + '/history/sync', '{"seq":7}', 1),
+    packet(prefix(A02) + '/history/sync', history, 2), packet(prefix(A02) + '/telemetry', '{"ppm":0}', 3)];
+  const kept = d.filterPublicEvents(rows, 'A02', 'history');
+  assert.equal(kept.length, 1);
+  assert.equal(kept[0].wire, history);
+  assert.equal(d.summarizeWireEvent(rows[1]).wire, history);
+  assert.deepEqual(d.filterPublicEvents(rows, 'ALL', 'ALL', 2).map(e => e.nowMs), [3, 2]);
+  assert.deepEqual(d.filterPublicEvents(rows, 'A03', 'ALL'), []);
+  const many = Array.from({ length: 34 }, (_, nowMs) => ({ ...rows[1], nowMs }));
+  assert.deepEqual(d.filterPublicEvents(many).map(e => e.nowMs), Array.from({ length: 30 }, (_, i) => 33 - i));
+  const auth = packet('Nhom09/smoke/v2/auth/request', '{}', 4);
+  const internal = packet(prefix(A02) + '/status', '{"contextSchema":1}', 5);
+  assert.deepEqual(d.filterPublicEvents([auth, internal]), []);
+});
+
+test('3D4-08 | ten real presets, infrastructure, NIGHT thresholds and sequential cleanup over /ws/sim', async () => {
+  const { createSimClient } = await import('../src/net/simClient.ts');
+  const d = await import('../src/demo/demoControls.ts');
+  const server = await createServer({ host: '127.0.0.1', port: 0, paused: true });
+  const url = new URL('/ws/sim', server.url); url.protocol = 'ws:';
+  const privateData = [...originals(), 'session_key', 'sessionKey', 'secret_token', 'TELEGRAM_TOKEN',
+    'contextSchema', 'legacyOrderUnknown', 'legacyOrderNative', 'legacyAlarmFloor', 'legacyLiveCandidate',
+    'sensorFault', 'alarmOnset', 'evacSafetyHold', 'scheduleLockedByLive'];
+  let exposed = false, frames = 0;
+  const client = createSimClient({ url: url.href, createSocket: endpoint => {
+    const ws = new WebSocket(endpoint);
+    ws.addEventListener('message', ev => {
+      const raw = String(ev.data);
+      frames++;
+      if (privateData.some(marker => raw.includes(marker))) exposed = true;
+    });
+    return ws;
+  } });
+  try {
+    client.start();
+    await until(() => client.getState().snapshot?.stations.length === 3, 'Initial real snapshot required');
+    let s = client.getState().snapshot;
+    const cmd = async (op, payload = {}) => { s = await client.sendCommand(op, payload); };
+    const send = c => cmd(c.op, c.payload);
+    const st = () => s.stations.find(x => x.deviceId === A01);
+    const room = () => s.physics.rooms.find(x => x.deviceId === A01);
+    assert.deepEqual(d.availableScenarios(s).map(x => x.key), scenarioKeys);
+    await send(d.buildBaseEnvPreset(A01, 'zero'));
+    await cmd('advance', { ms: 20000 });
+    assert.deepEqual([st().oracle.ppm, st().oracle.temp, st().oracle.hum], [0, 0, 0]);
+    for (const online of [false, true]) {
+      await send(d.buildWifiToggle(A01, st().wifi));
+      assert.equal(st().wifi, online);
+    }
+    const boot = st().bootId; await send(d.buildReboot(A01));
+    assert.notEqual(st().bootId, boot);
+    for (const k of ['dropWebEvac', 'holdWebAck']) {
+      await send(d.buildChaosToggle(k, s.chaos[k])); assert.equal(s.chaos[k], true);
+    }
+    for (const online of [false, true]) {
+      await send(d.buildBrokerToggle(s.brokerOnline)); assert.equal(s.brokerOnline, online);
+    }
+    const iso = d.buildClockIsoHcm('2026-01-02', '22:00');
+    await cmd('setClockIso', { iso });
+    assert.equal(s.nowMs, Date.parse(iso));
+    for (const station of s.stations) assert.deepEqual([station.oracle.alarm_th, station.oracle.safe_th], [350, 262.5]);
+    const run = key => cmd('runScenario', { scenario: key });
+    for (const [key, heat, smoke] of [['small-fire', 5, 15], ['smoke-only', 0, 500], ['hot-fire', 65, 510], ['cross-zone', 85, 950]]) {
+      const previous = new Set(s.physics.fires.map(f => f.id));
+      await run(key);
+      const added = s.physics.fires.filter(f => !previous.has(f.id));
+      assert.equal(added.length, 1);
+      assert.deepEqual([added[0].roomId, added[0].heat, added[0].smoke], ['P302', heat, smoke]);
+    }
+    assert.deepEqual(s.physics.people.map(p => p.roomId).sort(), ['P302', 'P303', 'P304']);
+    await run('extinguish'); assert.equal(s.physics.fires.length, 0);
+    await run('night'); assert.equal(new Date(s.nowMs + 7 * 3600000).getUTCHours(), 22);
+    await run('day'); assert.equal(new Date(s.nowMs + 7 * 3600000).getUTCHours(), 6);
+    await run('mq2-fault'); assert.equal(room().wires.mq2, true);
+    await run('dht-fault'); assert.equal(room().wires.dht, true);
+    await run('wifi-gap'); assert.equal(st().wifi, false);
+    await run('small-fire');
+    await send(d.buildBrokerToggle(s.brokerOnline)); assert.equal(s.brokerOnline, false);
+    const plan = d.buildCleanupCommands(s);
+    for (const c of plan) await send(c);
+    assert.equal(s.physics.fires.length, 0);
+    assert.equal(s.physics.people.length, 3, 'Cleanup is not a world reset');
+    assert.deepEqual(s.chaos, { dropWebEvac: false, holdWebAck: false });
+    assert.ok(s.brokerOnline && s.stations.every(x => x.wifi));
+    for (const r of s.physics.rooms) {
+      assert.deepEqual(r.wires, { mq2: false, dht: false });
+      assert.deepEqual(r.baseEnv, { ppm: 0, temp: 25, hum: 50 });
+    }
+    assert.ok(frames > 10 && s.events.length > 0);
+    assert.equal(exposed, false, 'Private field or credential in a public server frame');
+  } finally { client.stop(); await server.close(); }
+});
+
+test('3D4-09 | application bundle embeds the real same-origin SCADA and all three frame CSPs agree', async () => {
+  const assets = files(distDir);
+  const js = assets.filter(f => f.endsWith('.js')).map(f => fs.readFileSync(f, 'utf8')).join('\n');
+  // A link alone existed in 3D-2: require the emitted iframe render call with the real wrapper.
+  assert.match(js, /["']iframe["']\s*,\s*\{[^{}]{0,600}\bsrc\s*:\s*["']\/scada-bridge\.html["']/);
+  const sink = 'dangerouslySetInnerHTML';
+  for (const f of files(path.join(clientDir, 'src'))) {
+    assert.equal(fs.readFileSync(f, 'utf8').includes(sink), false, 'Authored UI must not use raw HTML rendering');
+  }
+  // Pinned React-DOM ships its own generic dispatcher. Count the precise three shapes
+  // in the installed vendor and the emitted JS; do not silently strip names from the artifact.
+  const reactDir = path.dirname(require.resolve('react-dom/package.json'));
+  const vendor = fs.readFileSync(path.join(reactDir, 'cjs/react-dom.production.min.js'), 'utf8');
+  const usages = text => [
+    [...text.matchAll(/\.dangerouslySetInnerHTML\b/g)].length,
+    [...text.matchAll(/["']dangerouslySetInnerHTML["']/g)].length,
+    [...text.matchAll(/children dangerouslySetInnerHTML defaultValue/g)].length,
+    text.split(sink).length - 1
+  ];
+  assert.deepEqual(usages(vendor), [8, 4, 1, 13]);
+  assert.deepEqual(usages(js), usages(vendor), 'No additional raw-HTML rendering beyond pinned React internals');
+  const privateData = originals();
+  for (const f of assets) {
+    const bytes = fs.readFileSync(f), text = bytes.toString().replaceAll('\\/', '/');
+    assert.ok(!/https?:\/\//i.test(text), 'Absolute HTTP(S) URL in build');
+    assert.ok(!/(?:\b(?:src|href)\s*=\s*["']|url\(\s*["']?)\/\//i.test(text), 'Remote asset in build');
+    assert.ok(!privateData.some(value => bytes.includes(value)), 'Private credential in build');
+  }
+  const { url } = await startServer();
+  for (const route of ['/', '/scada-bridge.html', '/web/index.html']) {
+    const res = await fetch(new URL(route, url), { redirect: 'error', signal: AbortSignal.timeout(5000) });
+    assert.equal(res.status, 200); assert.equal(new URL(res.url).origin, new URL(url).origin);
+    csp(res, url, route === '/web/index.html');
+    assert.match(res.headers.get('content-type') || '', /^text\/html\b/);
+    await res.arrayBuffer();
+  }
+});
