@@ -69,6 +69,22 @@
         </div>
       </details>
 
+      <!-- SIMULATOR MODAL TRIGGER -->
+      <button type="button" class="btn-icon-label" id="btnOpenSimModal" title="Mở bảng Giả lập cảm biến Khói / Nhiệt độ / Độ ẩm từng phòng">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="width:14px;height:14px;">
+          <line x1="4" y1="21" x2="4" y2="14"/>
+          <line x1="4" y1="10" x2="4" y2="3"/>
+          <line x1="12" y1="21" x2="12" y2="12"/>
+          <line x1="12" y1="8" x2="12" y2="3"/>
+          <line x1="20" y1="21" x2="20" y2="16"/>
+          <line x1="20" y1="12" x2="20" y2="3"/>
+          <line x1="1" y1="14" x2="7" y2="14"/>
+          <line x1="9" y1="8" x2="15" y2="8"/>
+          <line x1="17" y1="16" x2="23" y2="16"/>
+        </svg>
+        Giả lập
+      </button>
+
       <!-- CLOCK -->
       <div class="clock-display" id="clockDisplay">--:--:--</div>
     </div>
@@ -671,6 +687,90 @@
       </div>
     </div>
   </main>
+
+  <!-- MODAL: SENSOR INPUT SIMULATOR (P302 / P303 / P304) -->
+  <div class="modal-overlay" id="simModal" role="dialog" aria-modal="true" aria-labelledby="simModalTitle">
+    <div class="modal-content glass-panel">
+      <div class="modal-header">
+        <div class="modal-title">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+            <line x1="4" y1="21" x2="4" y2="14"/>
+            <line x1="4" y1="10" x2="4" y2="3"/>
+            <line x1="12" y1="21" x2="12" y2="12"/>
+            <line x1="12" y1="8" x2="12" y2="3"/>
+            <line x1="20" y1="21" x2="20" y2="16"/>
+            <line x1="20" y1="12" x2="20" y2="3"/>
+            <line x1="1" y1="14" x2="7" y2="14"/>
+            <line x1="9" y1="8" x2="15" y2="8"/>
+            <line x1="17" y1="16" x2="23" y2="16"/>
+          </svg>
+          <div>
+            <h3 id="simModalTitle">BẢNG GIẢ LẬP ĐẦU VÀO CẢM BIẾN (P302 · P303 · P304)</h3>
+            <p>Giả lập Khói MQ-2, Nhiệt độ &amp; Độ ẩm DHT22 theo chuẩn MQTT V2</p>
+          </div>
+        </div>
+        <button type="button" class="btn-close-modal" id="btnCloseSimModal" aria-label="Đóng">&times;</button>
+      </div>
+
+      <div class="modal-body">
+        <div class="sim-row">
+          <label for="simTargetRoom">Phòng / Trạm kiểm thử:</label>
+          <select id="simTargetRoom" class="sim-select">
+            <option value="ESP32_SMOKE_N09_A01">P302 · Phòng Lab IoT (ESP32_SMOKE_N09_A01)</option>
+            <option value="ESP32_SMOKE_N09_A02">P303 · Kho Hóa Chất (ESP32_SMOKE_N09_A02)</option>
+            <option value="ESP32_SMOKE_N09_A03">P304 · Khu Vực Bếp (ESP32_SMOKE_N09_A03)</option>
+          </select>
+        </div>
+
+        <div class="sim-row">
+          <label for="simSliderSmoke">Nồng độ Khói MQ-2 (PPM): <strong id="simValSmoke">120 PPM</strong></label>
+          <div class="slider-wrap">
+            <input type="range" id="simSliderSmoke" min="0" max="1000" value="120" step="5">
+          </div>
+          <div class="preset-buttons">
+            <button type="button" class="btn btn-xs btn-outline-success" id="btnSimPresetSafe">An toàn · 120 ppm</button>
+            <button type="button" class="btn btn-xs btn-outline-warning" id="btnSimPresetWarn">Cảnh giác · 320 ppm</button>
+            <button type="button" class="btn btn-xs btn-outline-danger" id="btnSimPresetAlarm">Báo động · 520 ppm</button>
+            <button type="button" class="btn btn-xs btn-solid-danger" id="btnSimPresetEvac">Rule 5 Sơ tán · 680 ppm</button>
+            <button type="button" class="btn btn-xs btn-outline-primary" id="btnSimPresetCooldown">Hạ khói · 240 ppm</button>
+          </div>
+        </div>
+
+        <div class="sim-row">
+          <label for="simSliderTemp">Nhiệt độ DHT22 (°C): <strong id="simValTemp">27.0 °C</strong></label>
+          <div class="slider-wrap">
+            <input type="range" id="simSliderTemp" min="15" max="80" value="27" step="0.5">
+          </div>
+        </div>
+
+        <div class="sim-row">
+          <label for="simSliderHum">Độ ẩm môi trường DHT22 (%RH): <strong id="simValHum">55 %RH</strong></label>
+          <div class="slider-wrap">
+            <input type="range" id="simSliderHum" min="10" max="95" value="55" step="1">
+          </div>
+        </div>
+
+        <div class="sim-row">
+          <label>Chế độ phát dữ liệu:</label>
+          <div class="source-select-wrap">
+            <label><input type="radio" id="simModeMqtt" name="simMode" value="mqtt" checked> Phát lên MQTT Broker (đồng bộ Node-RED &amp; MQTTX)</label>
+            <label><input type="radio" id="simModeLocal" name="simMode" value="local"> Xem thử cục bộ (Local Preview, không cần Broker)</label>
+          </div>
+        </div>
+
+        <div class="sim-row">
+          <div class="toggle-wrap">
+            <button type="button" class="btn btn-sm btn-solid-primary" id="btnSimEmitRoom">Phát giả lập phòng đang chọn</button>
+            <button type="button" class="btn btn-sm btn-outline-success" id="btnSimSafeAll">Đưa 3 phòng về SAFE (120 ppm)</button>
+          </div>
+        </div>
+      </div>
+
+      <div class="modal-footer">
+        <button type="button" class="btn btn-outline-secondary" id="btnFooterCloseSim">Đóng</button>
+      </div>
+    </div>
+  </div>
 
   <!-- TOAST NOTIFICATION CONTAINER -->
   <div class="toast-container" id="toastContainer" role="status"></div>

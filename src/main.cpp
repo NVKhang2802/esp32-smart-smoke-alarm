@@ -6,6 +6,7 @@
  */
 
 #include <Arduino.h>
+#include <type_traits>
 #include <WiFi.h>
 #include <PubSubClient.h>
 #include <ArduinoJson.h>
@@ -102,7 +103,9 @@ static nb::Snap s_status;
 struct LocalDiag { uint32_t maxLoopMs=0, freeStack=0; };
 static LocalDiag s_diag;
 template<class F> static inline auto locked(F f)->decltype(f()) {
-  portENTER_CRITICAL(&s_bridgeMux); const auto copy=f(); portEXIT_CRITICAL(&s_bridgeMux); return copy;
+  portENTER_CRITICAL(&s_bridgeMux);
+  if constexpr (std::is_void<decltype(f())>::value) { f(); portEXIT_CRITICAL(&s_bridgeMux); return; }
+  else { const auto copy=f(); portEXIT_CRITICAL(&s_bridgeMux); return copy; }
 }
 static cmd::Schedule g_schedule=cmd::Schedule::Day;
 static bool g_scheduleLockedByCommand=false;

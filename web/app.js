@@ -761,6 +761,119 @@ function exportLogsToCsv() {
   const url=URL.createObjectURL(new Blob([rows.map(row=>row.map(quoted).join(',')).join('\n')],{type:'text/csv;charset=utf-8'}));
   const el=document.createElement('a'); el.href=url; el.download='smoke-audit.csv'; el.click(); URL.revokeObjectURL(url);
 }
+// Private per-room counters for the interactive test-bench simulator (never copied into STATE).
+const simCounters = Object.create(null);
+function clampNum(v, lo, hi, fallback) {
+  const n = Number(v);
+  return Number.isFinite(n) ? Math.min(hi, Math.max(lo, n)) : fallback;
+}
+function simCounter(deviceId) {
+  if (!simCounters[deviceId]) {
+    simCounters[deviceId] = { bootId: '51A000' + deviceId.slice(-2), seq: 0, uptime: 0 };
+  }
+  return simCounters[deviceId];
+}
+function emitSimulatedRoom(deviceId, rawPpm, rawTemp, rawHum, mode = 'mqtt') {
+  if (!Object.hasOwn(ROOM_CATALOG, deviceId)) return false;
+  const r = STATE.rooms[deviceId], meta = ROOM_CATALOG[deviceId];
+  const ppm = Math.round(clampNum(rawPpm, 0, 1000, 120));
+  const temp = Number(clampNum(rawTemp, 15, 80, 27).toFixed(1));
+  const hum = Math.round(clampNum(rawHum, 10, 95, 55));
+  const alarmTh = r.alarmThreshold ?? CONFIG.thresholds.alarmDay;
+  const safeTh = r.safeThreshold ?? CONFIG.thresholds.safeDay;
+  const isAlarm = ppm >= alarmTh, isSafe = ppm <= safeTh;
+  const fsmState = isAlarm ? 'ALARM' : (r.smokeLatched && !isSafe ? 'ALARM' : (ppm >= safeTh ? 'WARNING' : 'SAFE'));
+  const fan = fsmState === 'ALARM' ? 'ON' : 'OFF';
+  const buzzer = fsmState === 'ALARM' ? 'ON' : 'OFF';
+
+  const sim = simCounter(deviceId), ord = local(r).order;
+  const baseU = Math.max(sim.uptime, Number.isFinite(ord.lastLiveUptime) ? ord.lastLiveUptime : 0,
+    Number.isFinite(ord.eventUptime) ? ord.eventUptime : 0, Number.isFinite(ord.alarmOnset?.u) ? ord.alarmOnset.u : 0);
+  const uEvt = baseU + 2, uTel = uEvt + 1;
+  sim.uptime = uTel;
+
+  const useExistingBoot = r.smokeLatched && isSafe && typeof ord.eventBoot === 'string' && ord.eventBoot;
+  const bootId = useExistingBoot ? ord.eventBoot : sim.bootId;
+  let nextSeq = sim.seq + 1;
+  if (useExistingBoot && /^(?:0|[1-9]\d{0,15})$/.test(String(ord.eventSeq))) {
+    nextSeq = Math.max(nextSeq, Number(ord.eventSeq) + 1);
+  }
+  const evtSeq = nextSeq, telSeq = nextSeq + 1;
+  sim.seq = telSeq;
+
+  const base = 'Nhom09/smoke/v2/' + CONFIG.building + '/' + CONFIG.floor + '/' + meta.room + '/' + deviceId;
+  const hb = { schema_ver: 2, device_id: deviceId, event_id: 'sim-hb-' + deviceId.slice(-3) + '-' + uEvt,
+    uptime_s: uEvt, uptime_sec: uEvt, free_heap_bytes: 70000, wifi_rssi_dbm: -55, status: 'HEALTHY', fsm_state: fsmState };
+  const tel = { schema_ver: 2, device_id: deviceId, boot_id: bootId, seq: telSeq,
+    event_id: deviceId + '-' + bootId + '-' + telSeq, uptime_s: uTel, mq2_ppm: ppm, mq2_valid: true,
+    temp, hum, dht_valid: true, fan, buzzer, buzzer_muted: false, mode: 'AUTO', fsm_state: fsmState,
+    alarm_th: alarmTh, safe_th: safeTh };
+  let ev = null;
+  if (isAlarm) {
+    ev = { schema_ver: 2, device_id: deviceId, boot_id: bootId, seq: evtSeq,
+      event_id: deviceId + '-' + bootId + '-' + evtSeq, uptime_s: uEvt,
+      event_type: 'SMOKE_ALARM', event: 'SMOKE_ALARM', ppm, threshold: alarmTh, severity: 'CRITICAL' };
+  } else if (r.smokeLatched && isSafe) {
+    ev = { schema_ver: 2, device_id: deviceId, boot_id: bootId, seq: evtSeq,
+      event_id: deviceId + '-' + bootId + '-' + evtSeq, uptime_s: uEvt,
+      event_type: 'SMOKE_SAFE', event: 'SMOKE_SAFE', ppm, threshold: safeTh, severity: 'INFO' };
+  }
+
+  const packets = [[base + '/keep_alive', hb, 0]];
+  if (ev) packets.push([base + '/event/alarm', ev, 1]);
+  packets.push([base + '/telemetry', tel, 0]);
+  if (mode === 'mqtt' && deviceId === 'ESP32_SMOKE_N09_A01') {
+    packets.push(['Nhom09/smoke/telemetry', tel, 0]);
+  }
+
+  if (mode === 'local') {
+    const now = Date.now();
+    for (const [topic, payload] of packets) handleIncomingMqtt(topic, JSON.stringify(payload), now);
+    showToast('Giả lập cục bộ ' + meta.room + ': ' + ppm + ' ppm · ' + temp + ' °C · ' + hum + '%', 'info');
+    return true;
+  }
+
+  if (!mqttClient || !mqttClient.connected || !STATE.isConnected) {
+    showToast('Chưa kết nối MQTT Broker. Hãy kết nối WSS hoặc chọn Xem thử cục bộ.', 'warning');
+    return false;
+  }
+  let warned = false;
+  for (const [topic, payload, qos] of packets) {
+    try {
+      mqttClient.publish(topic, JSON.stringify(payload), { qos, retain: false }, err => {
+        if (err && !warned) {
+          warned = true;
+          showToast('Broker từ chối phát telemetry (trong 3D Split-Screen hãy dùng thanh công cụ 3D hoặc chọn Xem thử cục bộ).', 'warning');
+        }
+      });
+    } catch {
+      if (!warned) {
+        warned = true;
+        showToast('Không thể phát telemetry qua MQTT hiện tại.', 'warning');
+      }
+      return false;
+    }
+  }
+  showToast('Đã phát giả lập MQTT ' + meta.room + ': ' + ppm + ' ppm · ' + temp + ' °C · ' + hum + '%', 'success');
+  return true;
+}
+function syncSimLabels() {
+  if (DOM.simSliderSmoke) text('simValSmoke', DOM.simSliderSmoke.value + ' PPM');
+  if (DOM.simSliderTemp) text('simValTemp', Number(DOM.simSliderTemp.value).toFixed(1) + ' °C');
+  if (DOM.simSliderHum) text('simValHum', DOM.simSliderHum.value + ' %RH');
+}
+function syncSimFromRoom(deviceId) {
+  const id = Object.hasOwn(ROOM_CATALOG, deviceId) ? deviceId : STATE.selectedDeviceId;
+  if (DOM.simTargetRoom) DOM.simTargetRoom.value = id;
+  const r = STATE.rooms[id];
+  if (r) {
+    if (DOM.simSliderSmoke && Number.isFinite(r.ppm)) DOM.simSliderSmoke.value = String(Math.round(clampNum(r.ppm, 0, 1000, 120)));
+    if (DOM.simSliderTemp && Number.isFinite(r.temp)) DOM.simSliderTemp.value = String(Number(clampNum(r.temp, 15, 80, 27).toFixed(1)));
+    if (DOM.simSliderHum && Number.isFinite(r.hum)) DOM.simSliderHum.value = String(Math.round(clampNum(r.hum, 10, 95, 55)));
+  }
+  syncSimLabels();
+}
+function simDeliveryMode() { return DOM.simModeLocal?.checked ? 'local' : 'mqtt'; }
 function bootstrap() {
   initChart(); syncSelectedRoomToTopState(); updateUiFromState(); renderHistory(); renderAuditTable();
   for(const m of Object.values(ROOM_CATALOG)){
@@ -776,6 +889,37 @@ function bootstrap() {
   bind('btnConnectMqtt','click',()=>{
     const url=DOM.brokerUrl?.value?.trim();
     if(!url || !initMqttClient(undefined,url)) showToast('Cần địa chỉ WSS hợp lệ và kết nối đang đóng.','warning');
+  });
+  bind('btnOpenSimModal','click',()=>{syncSimFromRoom(STATE.selectedDeviceId);DOM.simModal?.classList?.add('active');});
+  const closeSimModal=()=>DOM.simModal?.classList?.remove('active');
+  bind('btnCloseSimModal','click',closeSimModal);
+  bind('btnFooterCloseSim','click',closeSimModal);
+  bind('simModal','click',e=>{if(e.target===DOM.simModal) closeSimModal();});
+  bind('simTargetRoom','change',()=>{const id=DOM.simTargetRoom.value; selectRoom(id); syncSimFromRoom(id);});
+  for(const sliderId of ['simSliderSmoke','simSliderTemp','simSliderHum']) bind(sliderId,'input',syncSimLabels);
+  for(const [btnId,ppm,temp,hum] of [
+    ['btnSimPresetSafe',120,27,55],['btnSimPresetWarn',320,32,50],
+    ['btnSimPresetAlarm',520,48,38],['btnSimPresetEvac',680,58,30],['btnSimPresetCooldown',240,29,54]]){
+    bind(btnId,'click',()=>{
+      if(DOM.simSliderSmoke) DOM.simSliderSmoke.value=String(ppm);
+      if(DOM.simSliderTemp) DOM.simSliderTemp.value=String(temp);
+      if(DOM.simSliderHum) DOM.simSliderHum.value=String(hum);
+      syncSimLabels();
+      const target=DOM.simTargetRoom?.value||STATE.selectedDeviceId;
+      emitSimulatedRoom(target,ppm,temp,hum,simDeliveryMode());
+    });
+  }
+  bind('btnSimEmitRoom','click',()=>{
+    const target=DOM.simTargetRoom?.value||STATE.selectedDeviceId;
+    emitSimulatedRoom(target,DOM.simSliderSmoke?.value??120,DOM.simSliderTemp?.value??27,DOM.simSliderHum?.value??55,simDeliveryMode());
+  });
+  bind('btnSimSafeAll','click',()=>{
+    if(DOM.simSliderSmoke) DOM.simSliderSmoke.value='120';
+    if(DOM.simSliderTemp) DOM.simSliderTemp.value='27';
+    if(DOM.simSliderHum) DOM.simSliderHum.value='55';
+    syncSimLabels();
+    const mode=simDeliveryMode();
+    for(const id of Object.keys(ROOM_CATALOG)) emitSimulatedRoom(id,120,27,55,mode);
   });
   bind('userRoleSelect','change',()=>{const role=DOM.userRoleSelect.value;
     STATE.userRole=['viewer','operator','admin'].includes(role)?role:'viewer';
