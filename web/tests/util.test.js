@@ -97,32 +97,22 @@ global.document = {
   addEventListener: () => {}
 };
 
-// Require real app.js directly!
-const app = require('../app');
-const { escapeHtml, renderAuditTable, showToast, handleMqttMessage, updateUiFromState, selectRoom, STATE, DOM } = app;
-
+// Each test loads the real application with its own alarm latch and command cache.
+let escapeHtml, renderAuditTable, showToast, handleMqttMessage, updateUiFromState, selectRoom, STATE, DOM;
 describe('Web SCADA Direct app.js Unit Tests', () => {
 
-  beforeEach(() => {
-    mockElements.auditTableBody.children = [];
-    mockElements.toastContainer.children = [];
-    mockElements.tgMessagesList.children = [];
-    STATE.logs = [];
-    STATE.crossZoneEvacuation = {
-      active: false,
-      sourceDeviceId: null,
-      sourceRoom: null,
-      targets: [],
-      triggeredAt: 0
-    };
-    Object.values(STATE.rooms).forEach((room) => {
-      room.fsmState = 'SAFE';
-      room.fanState = false;
-      room.buzzerActive = false;
-      room.evacuating = false;
-      room.health = { mq2: 'OK', dht: 'OK', watchdog: 'OK', actuator: 'OK' };
-    });
+  beforeEach(t => {
+    delete require.cache[require.resolve('../app')];
+    ({escapeHtml, renderAuditTable, showToast, handleMqttMessage, updateUiFromState, selectRoom, STATE, DOM} = require('../app'));
+    for (const el of Object.values(mockElements)) { el.children = []; el._textContent = ''; }
     selectRoom('ESP32_SMOKE_N09_A01');
+    if (t.name.startsWith('T-W5:')) {
+      // The SAFE half of the interlock case requires an observed, online station.
+      handleMqttMessage('Nhom09/smoke/telemetry', JSON.stringify({
+        device_id: 'ESP32_SMOKE_N09_A01', uptime_s: 3, mq2_valid: true, mq2_ppm: 100,
+        dht_valid: true, temp: 25, hum: 55, fsm_state: 'SAFE'
+      }));
+    }
   });
 
   // T-W1: Direct escapeHtml verification from app.js
@@ -276,63 +266,52 @@ describe('Web SCADA Direct app.js Unit Tests', () => {
     assert.equal(mockElements.valDeviceId.textContent, 'ESP32_SMOKE_N09_A03');
   });
 
-  // T-W7: Rule 5 cross-zone evacuation command from Node-RED updates corridor & target rooms
-  test('T-W7: Rule 5 CMD-ZONE-EVACUATION activates cross-zone evacuation UI state and clears on SAFE reset', () => {
-    selectRoom('ESP32_SMOKE_N09_A01');
-    handleMqttMessage('Nhom09/smoke/v2/HUIT_A/F03/P302/ESP32_SMOKE_N09_A01/telemetry', JSON.stringify({
-      device_id: 'ESP32_SMOKE_N09_A01',
-      mq2_ppm: 655.0,
-      temp: 52.0,
-      fsm_state: 'ALARM',
-      fan: 'ON',
-      buzzer: 'ON'
+  // T-W7: Rule 5 is a target-specific command class, not a command ID or priority.
+  test('T-W7: only a classified EVAC targets peers; a newer same-boot recovery ends the incident', () => {
+    const ids = ['ESP32_SMOKE_N09_A01', 'ESP32_SMOKE_N09_A02', 'ESP32_SMOKE_N09_A03'];
+    const topic = (i, path) => 'Nhom09/smoke/v2/HUIT_A/F03/P30' + (i + 2) + '/' + ids[i] + '/' + path;
+    const packet = (i, path, fields) => handleMqttMessage(topic(i, path), JSON.stringify({
+      schema_ver: 2, device_id: ids[i], ...fields
     }));
-
-    handleMqttMessage('Nhom09/smoke/v2/HUIT_A/F03/P303/ESP32_SMOKE_N09_A02/cmd/buzzer', JSON.stringify({
-      cmd_id: 'CMD-ZONE-EVACUATION',
-      action: 'UNMUTE',
-      priority: 'CRITICAL'
-    }));
-    handleMqttMessage('Nhom09/smoke/v2/HUIT_A/F03/P304/ESP32_SMOKE_N09_A03/cmd/buzzer', JSON.stringify({
-      cmd_id: 'CMD-ZONE-EVACUATION',
-      action: 'UNMUTE',
-      priority: 'CRITICAL'
-    }));
-
+    selectRoom(ids[0]);
+    packet(0, 'event/alarm', {event_type: 'SMOKE_ALARM', event: 'SMOKE_ALERT', ppm: 655,
+      uptime_s: 40, boot_id: '1A2B3C4D', seq: 15, event_id: ids[0] + '-1A2B3C4D-15'});
+    packet(1, 'cmd/buzzer', {cmd_id: 'CMD-ZONE-EVACUATION', source_mode: 'auto', action: 'UNMUTE', priority: 'CRITICAL'});
+    assert.equal(STATE.crossZoneEvacuation.active, false);
+    for (const i of [1, 2]) {
+      packet(i, 'cmd/buzzer', {cmd_id: 'evac-peer-' + i, source_mode: 'auto', cmd_class: 'CMD-ZONE-EVACUATION',
+        origin_device_id: ids[0], origin_boot_id: '1A2B3C4D', origin_seq: '15', origin_uptime_s: 40,
+        reason: 'RULE_5_CROSS_ZONE', action: 'EVAC', priority: 'CRITICAL'});
+      assert.equal(STATE.rooms[ids[i]].evacuating, true);
+      if (i === 1) assert.equal(STATE.rooms[ids[2]].evacuating, false);
+    }
+    assert.equal(STATE.rooms[ids[0]].evacuating, false);
     assert.equal(STATE.crossZoneEvacuation.active, true);
-    assert.equal(STATE.rooms['ESP32_SMOKE_N09_A02'].evacuating, true);
-    assert.equal(STATE.rooms['ESP32_SMOKE_N09_A03'].evacuating, true);
     assert.equal(mockElements.mapNodeBadgeA02.textContent, 'EVAC');
     assert.equal(mockElements.mapNodeBadgeA03.textContent, 'EVAC');
-    assert.ok(mockElements.corridorSirenStatus.textContent.includes('RULE 5'), 'Corridor siren status must show Rule 5 evacuation');
-
-    // Resetting all rooms below threshold clears cross-zone evacuation
-    ['ESP32_SMOKE_N09_A01', 'ESP32_SMOKE_N09_A02', 'ESP32_SMOKE_N09_A03'].forEach((id, idx) => {
-      const rm = ['P302', 'P303', 'P304'][idx];
-      handleMqttMessage(`Nhom09/smoke/v2/HUIT_A/F03/${rm}/${id}/telemetry`, JSON.stringify({
-        device_id: id,
-        mq2_ppm: 120.0,
-        temp: 27.0,
-        fsm_state: 'SAFE'
-      }));
-    });
+    assert.match(mockElements.corridorSirenStatus.textContent, /RULE 5/i);
+    packet(0, 'event/alarm', {event_type: 'SMOKE_SAFE', event: 'SMOKE_SAFE', ppm: 100,
+      uptime_s: 41, boot_id: '1A2B3C4D', seq: 16, event_id: ids[0] + '-1A2B3C4D-16'});
+    assert.equal(STATE.rooms[ids[0]].fsmState, 'COOLDOWN');
     assert.equal(STATE.crossZoneEvacuation.active, false);
-    assert.equal(STATE.rooms['ESP32_SMOKE_N09_A02'].evacuating, false);
+    assert.equal(STATE.rooms[ids[1]].evacuating, false);
   });
 
-  // T-W8: XSS safety for V2 Rule 5 Telegram & Audit logs
-  test('T-W8: V2 Rule 5 payload with HTML injection is sanitized in Telegram and Audit Trail', () => {
-    mockElements.tgMessagesList.children = [];
-    handleMqttMessage('Nhom09/smoke/v2/HUIT_A/F03/P303/ESP32_SMOKE_N09_A02/cmd/buzzer', JSON.stringify({
-      cmd_id: '<img src=x onerror=alert(1)>',
-      action: 'UNMUTE',
-      priority: 'CRITICAL'
-    }));
-
-    assert.equal(mockElements.tgMessagesList.children.length, 1);
-    const bubbleHtml = mockElements.tgMessagesList.children[0].innerHTML || '';
-    assert.equal(bubbleHtml.includes('<img'), false, 'Telegram alert must escape cmd_id HTML tags');
-    assert.ok(bubbleHtml.includes('&lt;img'), 'cmd_id must be HTML-escaped');
+  // T-W8: Invalid command data cannot become markup in an alert or audit row.
+  test('T-W8: classless UNMUTE cannot create EVAC or render invalid IDs/reasons as markup', () => {
+    const marker = '<sample-note>inert</sample-note>';
+    const topic = 'Nhom09/smoke/v2/HUIT_A/F03/P303/ESP32_SMOKE_N09_A02/cmd/buzzer';
+    handleMqttMessage(topic, JSON.stringify({device_id: 'ESP32_SMOKE_N09_A02',
+      cmd_id: marker, reason: marker, action: 'UNMUTE', priority: 'CRITICAL'}));
+    assert.equal(STATE.crossZoneEvacuation.active, false);
+    for (const element of [mockElements.tgMessagesList, mockElements.auditTableBody, mockElements.toastContainer]) {
+      assert.equal(element.getElementsByTagName('sample-note').length, 0);
+      const walk = el => {
+        assert.equal((el.innerHTML || '').includes(marker), false);
+        (el.children || []).forEach(walk);
+      };
+      walk(element);
+    }
   });
 
 });

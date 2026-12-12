@@ -2,11 +2,13 @@
 #define HEALTH_H
 
 #include <stdint.h>
+#include "ema_filter.h"
 
 struct Mq2Health {
     bool fault = false;
     uint8_t bad = 0;
     uint8_t good = 0;
+    bool sampleValid = false; // No trustworthy measurement at boot or during fault recovery.
 };
 
 enum HealthEvent : uint8_t {
@@ -15,8 +17,14 @@ enum HealthEvent : uint8_t {
     HE_RECOVERED
 };
 
-inline HealthEvent mq2Update(Mq2Health& h, int rawAdc, bool simFault, uint8_t enterN = 2, uint8_t exitN = 3) {
-    const bool broken = simFault || rawAdc < 30; 
+struct Mq2Sample {
+    float ppm;
+    bool adcValid; // Every ADC reading used to calculate ppm passed the range check.
+};
+
+inline bool mq2AdcIsValid(int adc) { return adc >= 30 && adc < 4095; }
+
+inline HealthEvent mq2Debounce(Mq2Health& h, bool broken, bool simFault, uint8_t enterN, uint8_t exitN) {
     if (broken) {
         h.good = 0;
         if (!h.fault && ++h.bad >= (simFault ? 1 : enterN)) {
@@ -32,6 +40,25 @@ inline HealthEvent mq2Update(Mq2Health& h, int rawAdc, bool simFault, uint8_t en
         return HE_RECOVERED;
     }
     return HE_NONE;
+}
+
+// A raw continuity probe (also used by fault injection). High rail is not an
+// open cable, but neither this nor any single ADC read certifies a valid PPM.
+inline HealthEvent mq2Update(Mq2Health& h, int rawAdc, bool simFault, uint8_t enterN = 2, uint8_t exitN = 3) {
+    h.sampleValid = false;
+    return mq2Debounce(h, simFault || rawAdc < 30, simFault, enterN, exitN);
+}
+
+inline bool acceptMq2Sample(Mq2Health& h, EmaFilter& ema, const Mq2Sample& s,
+                            bool simFault, uint8_t enterN = 2, uint8_t exitN = 3) {
+    const bool measured = !simFault && s.adcValid && validPpm(s.ppm);
+    const HealthEvent ev = mq2Debounce(h, !measured, simFault, enterN, exitN);
+    h.sampleValid = measured && !h.fault;
+    if (h.sampleValid) {
+        if (ev == HE_RECOVERED) emaReset(ema, s.ppm); // Reseed from the actual recovery scan.
+        else emaUpdate(ema, s.ppm);
+    }
+    return h.sampleValid;
 }
 
 struct DhtHealth {

@@ -1,39 +1,40 @@
-// functions/parse_telemetry.js
+// Standalone Node-RED Function body: live telemetry.
 let d = msg.payload;
+if (Buffer.isBuffer(d)) d = d.toString('utf8');
 if (typeof d === 'string') {
-  try {
-    d = JSON.parse(d);
-  } catch (e) {
-    return null;
-  }
+  try { d = JSON.parse(d); } catch { return null; }
 }
-if (!d || typeof d !== 'object') return null;
+if (!d || typeof d !== 'object' || Array.isArray(d)) return null;
 
-const num = v => (v === null || v === undefined) ? NaN : Number(v);
+// The V1 mirror is A01 only. Never turn a mismatched V2 packet into an A01 command.
+const primary = 'ESP32_SMOKE_N09_A01';
+const rooms = { ESP32_SMOKE_N09_A01: 'P302', ESP32_SMOKE_N09_A02: 'P303', ESP32_SMOKE_N09_A03: 'P304' };
+const legacy = 'Nhom09/smoke/telemetry';
+const id = d.device_id === undefined && (!msg.topic || msg.topic === legacy) ? primary : d.device_id;
+if (typeof id !== 'string') return null;
+if (msg.topic !== undefined) {
+  if (!Object.prototype.hasOwnProperty.call(rooms, id) ||
+      (msg.topic !== `Nhom09/smoke/v2/HUIT_A/F03/${rooms[id]}/${id}/telemetry` &&
+       !(msg.topic === legacy && id === primary))) return null;
+} else if (!Object.prototype.hasOwnProperty.call(rooms, id) && !/^A0[123]$/.test(id)) return null;
+const finite = v => (typeof v === 'number' || (typeof v === 'string' && v.trim())) &&
+  Number.isFinite(Number(v)) ? Number(v) : null;
+const age = finite(d.uptime_s ?? d.uptime_sec);
 
-msg.eventType = 'TELEMETRY';
-msg.deviceId  = d.device_id || 'ESP32_SMOKE_N04_A01';
-msg.uptime    = d.uptime_s !== undefined ? d.uptime_s : d.uptime_sec;
-msg.mq2Valid  = d.mq2_valid !== false;
-msg.dhtValid  = d.dht_valid !== false;
-msg.ppm       = num(d.mq2_ppm);
-msg.temp      = num(d.temp);
-msg.hum       = num(d.hum);
-msg.fsmState  = d.fsm_state;
-msg.alarmTh   = Number(d.alarm_th) || undefined;
-msg.safeTh    = Number(d.safe_th) || undefined;
-
-// ---- DEDUP: TTL 5s ----
-if (msg.uptime !== undefined) {
+const ppm = finite(d.mq2_ppm);
+const mq2Valid = (d.mq2_valid === undefined || d.mq2_valid === true) && ppm !== null;
+const state = ['SAFE', 'WARNING', 'COOLDOWN', 'ALARM', 'FAULT'].includes(d.fsm_state) ? d.fsm_state : undefined;
+// Bounded five-second mirror cache. Distinct samples/identities remain independent.
+if (age !== null) {
   const now = Date.now();
-  const cache = flow.get('dedup') || {};
-  for (const k in cache) {
-    if (now - cache[k] > 5000) delete cache[k];
-  }
-  const key = msg.deviceId + '|' + msg.eventType + '|' + (msg.eventName || '') + '|' + msg.uptime;
-  if (cache[key]) return null;
-  cache[key] = now;
-  flow.set('dedup', cache);
+  const cache = (flow.get('telemetryMirrors') || []).filter(e => now >= e.at && now - e.at <= 5000);
+  const key = JSON.stringify([id, age, state, mq2Valid ? ppm : null, mq2Valid]);
+  if (cache.some(e => e.key === key)) return null;
+  cache.push({ key, at: now });
+  flow.set('telemetryMirrors', cache.slice(-128));
 }
 
-return msg;
+return { _msgid: msg._msgid, topic: msg.topic, eventType: 'TELEMETRY', deviceId: id, uptime: age,
+  ppm: mq2Valid ? ppm : null, mq2Valid, temp: finite(d.temp), hum: finite(d.hum),
+  dhtValid: (d.dht_valid === undefined || d.dht_valid === true) && finite(d.temp) !== null,
+  fsmState: state, alarmTh: finite(d.alarm_th), safeTh: finite(d.safe_th) };

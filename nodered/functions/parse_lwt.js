@@ -1,22 +1,19 @@
-// functions/parse_lwt.js
-let s = msg.payload;
-let id = null;
-let online = false;
-
-try {
-  const j = typeof s === 'string' ? JSON.parse(s) : s;
-  if (j && typeof j === 'object') {
-    id = j.device_id;
-    online = String(j.status).toLowerCase() === 'online';
-  } else {
-    online = String(s).trim().toLowerCase() === 'online';
-  }
-} catch (e) {
-  online = String(s).trim().toLowerCase() === 'online';
+// All three firmware stations share ONE retained legacy slot. Apply it only to
+// the named station. A raw online/offline value is understood but has no attribution.
+if (msg.topic !== undefined && msg.topic !== 'Nhom09/smoke/lwt') return null;
+let value = Buffer.isBuffer(msg.payload) ? msg.payload.toString('utf8') : msg.payload;
+if (typeof value === 'string') {
+  try { value = JSON.parse(value); } catch { /* legacy unquoted online/offline */ }
 }
-
-msg.eventType = 'LWT';
-msg.deviceId  = id || 'ESP32_SMOKE_N04_A01';
-msg.isOnline  = online;
-
-return msg;
+let id = null, state;
+if (typeof value === 'string') state = value;
+else if (value && typeof value === 'object' && !Array.isArray(value)) {
+  if (typeof value.device_id !== 'string') return null; // unidentified retained JSON is not evidence about A01
+  id = value.device_id;
+  state = value.status;
+} else return null;
+if (id !== null && (msg.topic !== undefined ? !/^ESP32_SMOKE_N09_A0[123]$/.test(id) : !/^[A-Za-z0-9_-]{1,32}$/.test(id))) return null;
+if (typeof state !== 'string') return null;
+state = state.trim().toLowerCase();
+if (state !== 'online' && state !== 'offline') return null;
+return { _msgid: msg._msgid, topic: msg.topic, eventType: 'LWT', deviceId: id, isOnline: state === 'online', retained: msg.retain === true };

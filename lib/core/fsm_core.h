@@ -37,6 +37,7 @@ struct FsmContext {
     bool manualMode = false; // manualMode=false nghĩa là AUTO
     bool manualFan = false;
     bool crossZoneEvac = false;
+    bool autoFanAssist = false; // Transient automation request, not a manual override.
 };
 
 struct FsmInput {
@@ -44,6 +45,8 @@ struct FsmInput {
     bool mq2Fault;
     bool dhtFault;
     uint32_t nowMs;
+    bool mq2SampleValid = true; // Legacy four-field inputs represent a measured sample.
+    bool mq2Fresh = true;       // False when a command/DHT change reuses the last reading.
 };
 
 struct FsmOutput {
@@ -89,17 +92,20 @@ inline void cmdCrossZoneEvac(FsmContext& c, bool active) {
 
 inline CmdResult cmdRemoteFanOff(FsmContext& c) {
     if (c.alarmLatched) return CMD_REJECTED_SAFETY_LOCK;
+    c.autoFanAssist = false;
     c.manualMode = true;
     c.manualFan = false;
     return CMD_OK;
 }
 
 inline void cmdRemoteFanOn(FsmContext& c) {
+    c.autoFanAssist = false;
     c.manualMode = true;
     c.manualFan = true;
 }
 
 inline void cmdFanAuto(FsmContext& c) {
+    c.autoFanAssist = false;
     c.manualMode = false;
     c.manualFan = false;
 }
@@ -116,6 +122,7 @@ inline bool cmdLocalButton(FsmContext& c, uint32_t now) {
         c.muteUntilMs = now + LOCAL_ACK_MS;
         return true;
     }
+    c.autoFanAssist = false;
     c.manualMode = true;
     c.manualFan = !c.manualFan;
     return false;

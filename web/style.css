@@ -12,7 +12,7 @@
   --scada-card-bg: #ffffff;
   --scada-card-bg-subtle: #f1f5f9;
   --scada-card-hover: #ffffff;
-  
+
   /* Precision Borders & Dividers */
   --scada-border: #e2e8f0;
   --scada-border-light: #cbd5e1;
@@ -599,6 +599,7 @@ body {
 }
 
 .progress-fill {
+  width: 0;
   height: 100%;
   border-radius: 2px;
   background: #d97706;
@@ -832,7 +833,7 @@ body {
   border-radius: var(--radius-sm);
   margin: 12px 16px;
   border: 1px solid var(--scada-border);
-  background-image: 
+  background-image:
     linear-gradient(#f1f5f9 1px, transparent 1px),
     linear-gradient(90deg, #f1f5f9 1px, transparent 1px);
   background-size: 20px 20px;
@@ -1913,4 +1914,47 @@ body {
   .floorplan-map-wrap {
     grid-template-columns: 1fr;
   }
+}
+
+/* Evidence that is absent must not inherit the green SAFE treatment. */
+.state-unknown, .node-unknown .node-badge, .badge-status-zone.state-unknown {
+  background: var(--scada-offline-bg);
+  border-color: var(--scada-offline-border);
+  color: var(--scada-text-secondary);
+}
+.state-unknown .status-dot { background: currentColor; }
+.header-right { flex-wrap: wrap; }
+.broker-settings { position: relative; font-size: 12px; }
+.broker-settings summary { cursor: pointer; color: var(--scada-accent); }
+.broker-fields {
+  position: absolute;
+  z-index: 5;
+  inset-inline-end: 0;
+  display: grid;
+  gap: 8px;
+  width: min(18rem, 85vw);
+  padding: 12px;
+  background: var(--scada-card-bg);
+  border: 1px solid var(--scada-border-light);
+  border-radius: var(--radius-sm);
+  box-shadow: var(--shadow-elevation);
+}
+.broker-fields input { min-width: 0; padding: 5px; font: inherit; }
+.schedule-evidence { display: grid; gap: 4px; margin: 6px 0 10px; }
+.schedule-evidence div { display: flex; justify-content: space-between; gap: 12px; }
+.schedule-evidence dt, .history-filter, .command-feedback { font-size: 12px; }
+.schedule-evidence dd { margin: 0; text-align: end; font: 600 12px var(--font-mono); }
+.command-feedback { margin: 10px 16px 0; }
+.history-filter { display: grid; gap: 3px; }
+:where(button, select, input, summary, [tabindex]):focus-visible {
+  outline: 2px solid var(--scada-border-focus);
+  outline-offset: 2px;
+}
+@media (max-width: 680px) {
+  .header-center, .header-right { width: 100%; }
+  .app-header { position: static; }
+  .broker-fields { inset-inline-end: auto; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .status-dot, .zone-corridor, .fan-spinning svg, svg.fan-spinning { animation: none !important; }
 }
