@@ -85,10 +85,10 @@ flows_*_cred.json
 # ------------------------------------------------------------------------------
 # 4. CHẶN TOÀN BỘ SCRIPT PYTHON & BỘ CÔNG CỤ TỰ ĐỘNG HÓA NỘI BỘ
 # ------------------------------------------------------------------------------
-docs/
+docs/*
 scripts/
 scratch/
-tools/
+tools/*
 temp/
 tmp/
 *.py
@@ -128,6 +128,12 @@ start_system.bat
 BAO_CAO_NGHIEM_THU_AUDIT_V5.md
 PLAN_RESOLVE_AGENT_CODE_AUDIT.md
 PROJECT_CODEBASE.md
+
+# Ngoại lệ có chủ đích cho gói nộp đồ án (PDF hướng dẫn demo & cầu nối đồng bộ 4 nền tảng)
+!docs/Huong_Dan_Demo_Dot2_3Phong_Rule5_3D.pdf
+!tools/sim3d_mqtt_bridge.js
+!tools/start_sync_bridge.ps1
+!tools/flows_3d_viewer.json
 
 # ------------------------------------------------------------------------------
 # 6. PYTHON BYTECACHE & MÔI TRƯỜNG ẢO

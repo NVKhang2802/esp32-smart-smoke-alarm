@@ -8,7 +8,7 @@
 > **Gợi ý cho Giảng viên chấm & test thử nhanh:**
 > - **Cách nhanh nhất (khuyên dùng):** Chạy **1 lệnh** theo [Chế độ 1 — 3D Digital Twin 4 tầng](#demo-3d) rồi mở **http://127.0.0.1:4173/** để thử đủ 3 phòng (`P302/A01`, `P303/A02`, `P304/A03`), **Rule 5 sơ tán liên vùng**, **Web SCADA Split-Screen** và nút **Giả lập** mà không cần board ESP32, Wokwi hay broker ngoài.
 > - **Nếu cần kiểm tra từng nền tảng rời:** Xem [Chế độ 2 — 4 nền tảng rời (Wokwi · Node-RED · MQTTX · Web SCADA)](#che-do-2).
-> - **Kịch bản chấm điểm gợi ý:** Thực hiện tuần tự 4 màn tại [Kịch bản Test thực hành cho Giảng viên](#kich-ban-test).
+> - **Kịch bản chấm điểm gợi ý:** Thực hiện tuần tự 4 màn tại [Kịch bản Test thực hành cho Giảng viên](#kich-ban-test) hoặc xem tài liệu minh họa chi tiết tại [Hướng dẫn Demo PDF](docs/Huong_Dan_Demo_Dot2_3Phong_Rule5_3D.pdf).
 
 ---
 
@@ -126,8 +126,9 @@ flowchart LR
 
 > **Lý do kỹ thuật:** [sim3d/server/runtime.js](sim3d/server/runtime.js) kiểm tra quyền thư mục tạm POSIX và [sim3d/server/sim_firmware_bridge.cpp](sim3d/server/sim_firmware_bridge.cpp) biên dịch qua `bash` + `/tmp/` + `g++`. Trên Windows, cách ổn định nhất là chạy bằng **Docker Desktop** (hoặc chạy Cách A bên trong **WSL2 Ubuntu/Fedora**).
 
-- **Nếu máy đã build sẵn image `sim3d-demo:local`** (mở PowerShell, chạy 1 dòng):
+- **Build & chạy bằng Docker** (mở PowerShell ở gốc repo; lần đầu build mất khoảng 1–2 phút, các lần sau dùng cache):
   ```powershell
+  docker build -t sim3d-demo:local -f sim3d/Dockerfile .
   docker run -d --rm --name sim3d-demo -p 127.0.0.1:4173:4173 sim3d-demo:local
   ```
 - Mở trình duyệt tại **http://127.0.0.1:4173/** (hoặc mở riêng giao diện SCADA tại **http://127.0.0.1:4173/scada-bridge.html**).
@@ -135,7 +136,7 @@ flowchart LR
   ```powershell
   docker stop sim3d-demo
   ```
-- *(Tùy chọn đồng bộ 4 nền tảng ngoài Docker)* Nếu gói nộp kèm thư mục công cụ `tools/`, có thể chạy `.\tools\start_sync_bridge.ps1` (khởi động thêm Mosquitto cục bộ `127.0.0.1:1883` + cầu nối 2 chiều `sim3d_mqtt_bridge.js`) và import flow chỉ-đọc `tools/flows_3d_viewer.json` vào Node-RED để quan sát đồng thời trên MQTTX và Node-RED Dashboard (`127.0.0.1:1880/ui`).
+- *(Tùy chọn đồng bộ 4 nền tảng ngoài Docker)* Chạy [tools/start_sync_bridge.ps1](tools/start_sync_bridge.ps1) (tự bật thêm Mosquitto cục bộ `127.0.0.1:1883` + cầu nối 2 chiều [tools/sim3d_mqtt_bridge.js](tools/sim3d_mqtt_bridge.js)) và import flow chỉ-đọc [tools/flows_3d_viewer.json](tools/flows_3d_viewer.json) vào Node-RED để quan sát đồng thời trên MQTTX và Node-RED Dashboard (`127.0.0.1:1880/ui`).
 
 ---
 
@@ -359,7 +360,8 @@ node --test --test-isolation=none nodered/tests/engine.test.js nodered/tests/mqt
 | [platformio.ini](platformio.ini) · [diagram.json](diagram.json) · [wokwi.toml](wokwi.toml) | Cấu hình 3 môi trường firmware (`esp32dev`, `esp32dev_a02`, `esp32dev_a03`), `native`, sơ đồ phần cứng ảo và điểm nạp Wokwi |
 | [nodered/](nodered/) | Flow export `flows_smoke_detector.json` (`56` node), `12` function nguồn trong `functions/`, script đồng bộ `sync_functions.js` và bộ test Node-RED |
 | [web/](web/) | Giao diện Web SCADA Direct (`index.html`, `app.js`, `util.js`, `style.css`), thư viện offline (`mqtt.min.js`, `chart.umd.min.js`) và `185` unit/DOM test |
-| [sim3d/](sim3d/) | Máy chủ 3D Digital Twin (`server/physics.js`, `runtime.js`, `sim_firmware_bridge.cpp`, `scada-bridge.html`) và giao diện React Three Fiber (`client/src/`) |
+| [sim3d/](sim3d/) | Máy chủ 3D Digital Twin (`server/physics.js`, `runtime.js`, `sim_firmware_bridge.cpp`, `scada-bridge.html`), giao diện React Three Fiber (`client/src/`) và [sim3d/Dockerfile](sim3d/Dockerfile) |
+| [tools/](tools/) & [docs/](docs/) | Cầu nối đồng bộ 4 nền tảng ([sim3d_mqtt_bridge.js](tools/sim3d_mqtt_bridge.js), [start_sync_bridge.ps1](tools/start_sync_bridge.ps1), [flows_3d_viewer.json](tools/flows_3d_viewer.json)) và [tài liệu hướng dẫn demo PDF](docs/Huong_Dan_Demo_Dot2_3Phong_Rule5_3D.pdf) |
 | [test/](test/) & [tests/](tests/) | Unity native C++ tests (`68` ca), tích hợp E2E 3 tầng (`6` ca) và bộ fixture hợp đồng MQTT V2 (`tests/fixtures/mqtt_contract_v2_fixtures.json`) |
 
 <details>
